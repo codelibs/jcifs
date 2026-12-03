@@ -130,6 +130,8 @@ public class Smb2OplockBreakNotification extends ServerMessageBlock2Response {
     }
 
     /**
+     * Gets the oplock level of the break.
+     *
      * @return the oplock level the server is breaking to, one of the {@code SMB2_OPLOCK_LEVEL_*} values
      */
     public byte getOplockLevel() {
@@ -137,6 +139,8 @@ public class Smb2OplockBreakNotification extends ServerMessageBlock2Response {
     }
 
     /**
+     * Gets the file id of the oplock break.
+     *
      * @return the file id of the open whose oplock is being broken, 16 bytes, or null for a lease break
      */
     public byte[] getFileId() {
@@ -144,6 +148,8 @@ public class Smb2OplockBreakNotification extends ServerMessageBlock2Response {
     }
 
     /**
+     * Gets the lease key of the lease break.
+     *
      * @return the key of the lease being broken, 16 bytes, or null for an oplock break
      */
     public byte[] getLeaseKey() {
@@ -151,6 +157,8 @@ public class Smb2OplockBreakNotification extends ServerMessageBlock2Response {
     }
 
     /**
+     * Gets the new epoch of the lease.
+     *
      * @return the lease epoch after the break, zero before SMB 3.0
      */
     public int getNewEpoch() {
@@ -158,6 +166,8 @@ public class Smb2OplockBreakNotification extends ServerMessageBlock2Response {
     }
 
     /**
+     * Gets the flags of the lease break.
+     *
      * @return the lease break flags; bit 0 is SMB2_NOTIFY_BREAK_LEASE_FLAG_ACK_REQUIRED
      */
     public int getBreakFlags() {
@@ -165,6 +175,8 @@ public class Smb2OplockBreakNotification extends ServerMessageBlock2Response {
     }
 
     /**
+     * Gets the current lease state.
+     *
      * @return the lease state held before the break
      */
     public int getCurrentLeaseState() {
@@ -172,6 +184,8 @@ public class Smb2OplockBreakNotification extends ServerMessageBlock2Response {
     }
 
     /**
+     * Gets the new lease state.
+     *
      * @return the lease state the server is breaking to
      */
     public int getNewLeaseState() {

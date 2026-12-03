@@ -72,6 +72,8 @@ public class Smb2OplockBreakResponse extends ServerMessageBlock2Response {
     }
 
     /**
+     * Gets the oplock level of the response.
+     *
      * @return the oplock level the open is left at
      */
     public byte getOplockLevel() {
@@ -79,6 +81,8 @@ public class Smb2OplockBreakResponse extends ServerMessageBlock2Response {
     }
 
     /**
+     * Gets the file id of the response.
+     *
      * @return the file id of the open, 16 bytes
      */
     public byte[] getFileId() {
