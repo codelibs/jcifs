@@ -142,6 +142,8 @@ public abstract class ServerMessageBlock2Request<T extends ServerMessageBlock2Re
         return 1;
     }
 
+    private static final int CREDIT_PAYLOAD_UNIT = 65536;
+
     /**
      * What a payload of the given size costs in credits.
      *
@@ -155,8 +157,6 @@ public abstract class ServerMessageBlock2Request<T extends ServerMessageBlock2Re
      *            the larger of the send and expected response payload, in bytes
      * @return the number of credits the payload spans, at least one
      */
-    private static final int CREDIT_PAYLOAD_UNIT = 65536;
-
     protected static int creditChargeForPayload(final int payloadSize) {
         if (payloadSize <= 0) {
             return 1;
