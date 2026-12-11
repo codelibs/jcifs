@@ -205,8 +205,12 @@ class NtlmHttpSmb1IT {
     }
 
     private static App currentFilter(final Signing signing) throws Exception {
+        return currentFilter(signing, params(signing));
+    }
+
+    private static App currentFilter(final Signing signing, final Map<String, String> params) throws Exception {
         final org.codelibs.jcifs.smb.http.NtlmHttpFilter filter = new org.codelibs.jcifs.smb.http.NtlmHttpFilter();
-        filter.init(HttpExchange.filterConfig(params(signing)));
+        filter.init(HttpExchange.filterConfig(params));
         HttpContexts.redirect(filter, org.codelibs.jcifs.smb.http.NtlmHttpFilter.class, host(signing), port(signing));
         return (client, authorization, seen) -> {
             final HttpExchange exchange = new HttpExchange(client, authorization, "/");
@@ -352,6 +356,14 @@ class NtlmHttpSmb1IT {
     void currentFilterForwardsAnNtlmHandshake() throws Exception {
         // without a service account the challenge and the logon share a connection only when signing is required
         assertHandshake(currentFilter(Signing.mandatory));
+    }
+
+    @Test
+    void currentFilterWithAServiceAccountForwardsAnNtlmHandshake() throws Exception {
+        final Map<String, String> params = params(Signing.mandatory);
+        params.put("jcifs.client.username", USER);
+        params.put("jcifs.client.password", PASSWORD);
+        assertHandshake(currentFilter(Signing.mandatory, params));
     }
 
     @ParameterizedTest

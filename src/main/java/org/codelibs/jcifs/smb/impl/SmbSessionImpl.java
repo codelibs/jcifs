@@ -909,7 +909,8 @@ final class SmbSessionImpl implements SmbSessionInternal {
                         /*
                          * preauthentication
                          */
-                        try (SmbSessionImpl smbSession = trans.getSmbSession(getContext().withDefaultCredentials());
+                        try (SmbSessionImpl smbSession =
+                                trans.getSmbSession(getContext().withDefaultCredentials(), this.targetHost, this.targetDomain);
                                 SmbTreeImpl t = smbSession.getSmbTree(getContext().getConfig().getLogonShare(), null)) {
                             t.treeConnect(null, null);
                         }
