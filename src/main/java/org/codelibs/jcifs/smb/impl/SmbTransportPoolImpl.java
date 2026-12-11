@@ -350,10 +350,19 @@ public class SmbTransportPoolImpl implements SmbTransportPool {
                     loggedOn = true;
                 }
             } finally {
-                // rejected credentials would otherwise stay on the pooled transport until it is closed
-                if (!loggedOn && smbTransport instanceof final SmbTransportImpl transport && session instanceof final SmbSessionImpl failed
-                        && !failed.isConnected()) {
-                    transport.discardSession(failed);
+                if (smbTransport instanceof final SmbTransportImpl transport && session instanceof final SmbSessionImpl ssn) {
+                    if (tf.getCredentials() instanceof final NtlmPasswordAuthenticator npa
+                            && NtlmPasswordAuthenticator.hasExternalHashes(npa)) {
+                        // the responses of an HTTP client belong to one exchange, so nothing reuses this session; it would
+                        // stay on the server and on the pooled transport until the connection is closed
+                        synchronized (transport) {
+                            ssn.logoff(false, false);
+                            transport.discardSession(ssn);
+                        }
+                    } else if (!loggedOn && !ssn.isConnected()) {
+                        // rejected credentials would otherwise stay on the pooled transport until it is closed
+                        transport.discardSession(ssn);
+                    }
                 }
             }
         }

@@ -139,6 +139,15 @@ public class SmbTransport extends Transport implements SmbConstants {
         return getSmbSession(new NtlmPasswordAuthentication(null, null, null));
     }
 
+    /**
+     * Forgets a session that is not going to be used again.
+     *
+     * @param session the session to drop
+     */
+    synchronized void discardSession(final SmbSession session) {
+        sessions.remove(session);
+    }
+
     synchronized SmbSession getSmbSession(final NtlmPasswordAuthentication auth) {
         SmbSession ssn;
         long now;

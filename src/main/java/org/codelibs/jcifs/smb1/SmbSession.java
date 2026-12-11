@@ -174,13 +174,29 @@ public final class SmbSession {
      * @throws SmbException if authentication fails or an SMB error occurs
      */
     public static void logon(final UniAddress dc, final int port, final NtlmPasswordAuthentication auth) throws SmbException {
-        final SmbTree tree = SmbTransport.getSmbTransport(dc, port).getSmbSession(auth).getSmbTree(LOGON_SHARE, null);
-        if (LOGON_SHARE == null) {
-            tree.treeConnect(null, null);
-        } else {
-            final Trans2FindFirst2 req = new Trans2FindFirst2("\\", "*", SmbFile.ATTR_DIRECTORY);
-            final Trans2FindFirst2Response resp = new Trans2FindFirst2Response();
-            tree.send(req, resp);
+        final SmbTransport transport = SmbTransport.getSmbTransport(dc, port);
+        final SmbSession session = transport.getSmbSession(auth);
+        boolean loggedOn = false;
+        try {
+            final SmbTree tree = session.getSmbTree(LOGON_SHARE, null);
+            if (LOGON_SHARE == null) {
+                tree.treeConnect(null, null);
+            } else {
+                final Trans2FindFirst2 req = new Trans2FindFirst2("\\", "*", SmbFile.ATTR_DIRECTORY);
+                final Trans2FindFirst2Response resp = new Trans2FindFirst2Response();
+                tree.send(req, resp);
+            }
+            loggedOn = true;
+        } finally {
+            if (auth.hashesExternal) {
+                // the responses of an HTTP client belong to one exchange, so nothing reuses this session; it would stay
+                // on the server and on the shared connection until the connection is closed
+                session.logoff(false);
+                transport.discardSession(session);
+            } else if (!loggedOn && session.connectionState != 2) {
+                // refused credentials would otherwise stay on the shared connection until it is closed
+                transport.discardSession(session);
+            }
         }
     }
 
