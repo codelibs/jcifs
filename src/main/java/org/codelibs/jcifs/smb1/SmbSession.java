@@ -321,6 +321,10 @@ public final class SmbSession {
                     switch (state) {
                     case 10: /* NTLM */
                         if (auth != NtlmPasswordAuthentication.ANONYMOUS && transport.hasCapability(SmbConstants.CAP_EXTENDED_SECURITY)) {
+                            if (auth.hashesExternal) {
+                                // they were computed for this session setup, NTLMSSP would use the empty password instead
+                                throw new SmbAuthException(NtStatus.NT_STATUS_LOGON_FAILURE);
+                            }
                             state = 20; /* NTLMSSP */
                             break;
                         }
@@ -465,7 +469,7 @@ public final class SmbSession {
                         throw new SmbException("Unexpected session setup state: " + state);
                     }
                 } while (state != 0);
-            } catch (final SmbException se) {
+            } catch (final SmbException | RuntimeException se) {
                 logoff(true);
                 connectionState = 0;
                 throw se;

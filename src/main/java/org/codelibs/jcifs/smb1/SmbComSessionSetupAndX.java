@@ -42,6 +42,11 @@ class SmbComSessionSetupAndX extends AndXServerMessageBlock {
 
         if (session.transport.server.security == SECURITY_USER) {
             if (cred instanceof final NtlmPasswordAuthentication auth) {
+                // the name is NUL terminated on the wire: an embedded NUL, or no name, asks for an anonymous session
+                if (auth != NtlmPasswordAuthentication.ANONYMOUS && auth.username != null
+                        && (auth.username.indexOf('\0') >= 0 || auth.hashesExternal && auth.username.isEmpty())) {
+                    throw new SmbException("Invalid user name");
+                }
                 if (auth == NtlmPasswordAuthentication.ANONYMOUS) {
                     lmHash = new byte[0];
                     ntHash = new byte[0];
@@ -51,10 +56,10 @@ class SmbComSessionSetupAndX extends AndXServerMessageBlock {
                     ntHash = auth.getUnicodeHash(session.transport.server.encryptionKey);
                     // prohibit HTTP auth attempts for the null session
                     if (lmHash.length == 0 && ntHash.length == 0) {
-                        throw new RuntimeException("Null setup prohibited.");
+                        throw new SmbException("Null setup prohibited.");
                     }
                 } else if (DISABLE_PLAIN_TEXT_PASSWORDS) {
-                    throw new RuntimeException("Plain text passwords are disabled");
+                    throw new SmbException("Plain text passwords are disabled");
                 } else if (useUnicode) {
                     // plain text
                     final String password = auth.getPassword();

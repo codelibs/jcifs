@@ -113,6 +113,9 @@ public abstract class NtlmServlet extends HttpServlet {
             }
         }
 
+        // a server that maps unknown users to the guest account must not authenticate them
+        p.setProperty("jcifs.client.allowGuestFallback", "false");
+
         try {
             this.defaultDomain = p.getProperty("jcifs.client.domain");
             this.domainController = p.getProperty("jcifs.http.domainController");
@@ -165,9 +168,7 @@ public abstract class NtlmServlet extends HttpServlet {
                 user = index != -1 ? user.substring(index + 1) : user;
                 ntlm = new NtlmPasswordAuthentication(getTransportContext(), domain, user, password);
             }
-            try {
-                getTransportContext().getTransportPool().logon(getTransportContext(), dc);
-            } catch (final SmbAuthException sae) {
+            if (!logon(dc, ntlm)) {
                 response.setHeader("WWW-Authenticate", "NTLM");
                 if (offerBasic) {
                     response.addHeader("WWW-Authenticate", "Basic realm=\"" + this.realm + "\"");
@@ -194,6 +195,22 @@ public abstract class NtlmServlet extends HttpServlet {
             }
         }
         super.service(request, response);
+    }
+
+    /**
+     * Validates the credentials presented by the HTTP client by logging on with them.
+     */
+    private boolean logon(final Address dc, final NtlmPasswordAuthentication ntlm) throws CIFSException {
+        // anonymous and guest logons succeed without proving anything about the client
+        if (ntlm.isAnonymous() || ntlm.isGuest() || !NtlmSsp.isNamedUser(ntlm.getUserDomain(), ntlm.getUsername())) {
+            return false;
+        }
+        try {
+            getTransportContext().getTransportPool().logon(getTransportContext().withCredentials(ntlm), dc);
+            return true;
+        } catch (final SmbAuthException sae) {
+            return false;
+        }
     }
 
     /**

@@ -177,9 +177,10 @@ class SmbTree {
                 tree_num = tree_conn_counter++;
 
                 connectionState = 2; // connected
-            } catch (final SmbException se) {
+            } catch (final SmbException | RuntimeException se) {
                 treeDisconnect(true);
                 connectionState = 0;
+                session.transport.notifyAll();
                 throw se;
             }
         }

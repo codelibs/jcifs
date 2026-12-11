@@ -75,6 +75,12 @@ public class SmbComSessionSetupAndX extends AndXServerMessageBlock {
                         this.primaryDomain = "";
                     }
                 } else {
+                    // the name is NUL terminated on the wire: an embedded NUL, or no name, asks for an anonymous session
+                    if (a.getUsername().indexOf('\0') >= 0 || a.getUsername().isEmpty()
+                            && a instanceof final org.codelibs.jcifs.smb.impl.NtlmPasswordAuthentication external
+                            && external.areHashesExternal()) {
+                        throw new SmbException("Invalid user name");
+                    }
                     this.accountName = a.getUsername();
                     if (this.isUseUnicode()) {
                         this.accountName = this.accountName.toUpperCase();
@@ -85,12 +91,15 @@ public class SmbComSessionSetupAndX extends AndXServerMessageBlock {
                         this.ntHash = a.getUnicodeHash(tc, server.encryptionKey);
                         // prohibit HTTP auth attempts for the null session
                         if (this.lmHash.length == 0 && this.ntHash.length == 0) {
-                            throw new RuntimeException("Null setup prohibited.");
+                            throw new SmbException("Null setup prohibited.");
                         }
                     } else if (tc.getConfig().isDisablePlainTextPasswords()) {
-                        throw new RuntimeException("Plain text passwords are disabled");
+                        throw new SmbException("Plain text passwords are disabled");
                     } else {
                         // plain text
+                        if (a instanceof final org.codelibs.jcifs.smb.impl.NtlmPasswordAuthentication npa && npa.areHashesExternal()) {
+                            throw new SmbException("Externally supplied password hashes require a server that uses encrypted passwords");
+                        }
                         final String password = a.getPassword();
                         this.lmHash = new byte[(password.length() + 1) * 2];
                         this.ntHash = new byte[0];

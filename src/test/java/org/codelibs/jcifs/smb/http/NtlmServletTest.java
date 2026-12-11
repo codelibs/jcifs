@@ -26,6 +26,8 @@ import org.codelibs.jcifs.smb.impl.NtlmPasswordAuthentication;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
@@ -179,6 +181,7 @@ class NtlmServletTest {
 
         try (MockedStatic<NtlmSsp> ntlmSspMock = Mockito.mockStatic(NtlmSsp.class)) {
             ntlmSspMock.when(() -> NtlmSsp.authenticate(any(), any(), any(), any())).thenReturn(ntlmAuth);
+            ntlmSspMock.when(() -> NtlmSsp.isNamedUser(any(), any())).thenCallRealMethod();
 
             when(request.getHeader("Authorization")).thenReturn("NTLM TlRMTVNTUAABAAAAl4II4gAAAAAAAAAAAAAAAAAAAAAGAbAdAAAADw==");
             when(request.getSession()).thenReturn(session);
@@ -291,5 +294,32 @@ class NtlmServletTest {
         lenient().when(configuration.getDefaultDomain()).thenReturn("TEST_DOMAIN");
         lenient().when(nameServiceClient.getByName(anyString(), anyBoolean())).thenReturn(mock(Address.class));
         lenient().when(transportPool.getChallenge(any(), any())).thenReturn(new byte[8]);
+    }
+
+    @org.mockito.junit.jupiter.MockitoSettings(strictness = org.mockito.quality.Strictness.LENIENT)
+    @ParameterizedTest
+    @ValueSource(strings = { "TEST_DOMAIN\\alice:secret", "\\:", "guest:x", ":", "\u0000:", "\u0000alice:x", "TEST_DOMAIN\\\\alice:x",
+            "@alice:x", " :x" })
+    void testService_BasicAuth_OnlyClientCredentialsAreValidated(final String userPass) throws Exception {
+        ntlmServlet.init(servletConfig);
+        setupMocksForAuth();
+        final CIFSContext clientContext = mock(CIFSContext.class);
+        lenient().when(cifsContext.withCredentials(any())).thenReturn(clientContext);
+        lenient().when(request.getSession()).thenReturn(session);
+        when(request.getHeader("Authorization"))
+                .thenReturn("Basic " + java.util.Base64.getEncoder().encodeToString(userPass.getBytes("US-ASCII")));
+
+        ntlmServlet.service(request, response);
+
+        // never the servlet's own context; and only a named user is sent to the server at all
+        verify(transportPool, never()).logon(org.mockito.ArgumentMatchers.same(cifsContext), any());
+        if (userPass.endsWith("alice:secret")) {
+            verify(transportPool).logon(org.mockito.ArgumentMatchers.same(clientContext), any());
+            verify(session).setAttribute(eq("NtlmHttpAuth"), any());
+        } else {
+            verify(transportPool, never()).logon(any(), any());
+            verify(response).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            verify(session, never()).setAttribute(eq("NtlmHttpAuth"), any());
+        }
     }
 }

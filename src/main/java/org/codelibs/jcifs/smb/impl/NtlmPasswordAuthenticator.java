@@ -352,12 +352,20 @@ public class NtlmPasswordAuthenticator implements Principal, CredentialsInternal
     @Override
     public boolean equals(Object obj) {
         if (obj instanceof NtlmPasswordAuthenticator ntlm) {
+            if (!(this instanceof NtlmPasswordAuthentication) && hasExternalHashes(ntlm)) {
+                return false;
+            }
             String domA = ntlm.getUserDomain() != null ? ntlm.getUserDomain().toUpperCase() : null;
             String domB = this.getUserDomain() != null ? this.getUserDomain().toUpperCase() : null;
             return ntlm.type == this.type && Objects.equals(domA, domB) && ntlm.getUsername().equalsIgnoreCase(this.getUsername())
                     && Objects.equals(getPassword(), ntlm.getPassword());
         }
         return false;
+    }
+
+    @SuppressWarnings("deprecation")
+    static boolean hasExternalHashes(NtlmPasswordAuthenticator auth) {
+        return auth instanceof NtlmPasswordAuthentication npa && npa.areHashesExternal();
     }
 
     /**

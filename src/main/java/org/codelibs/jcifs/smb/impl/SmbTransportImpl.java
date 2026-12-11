@@ -438,6 +438,17 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
         return ssn;
     }
 
+    /**
+     * Forgets a session that nobody uses.
+     *
+     * @param session the session to drop
+     */
+    synchronized void discardSession(final SmbSessionImpl session) {
+        if (!session.isInUse()) {
+            this.sessions.remove(session);
+        }
+    }
+
     boolean matches(final Address addr, final int prt, final InetAddress laddr, final int lprt, String hostName) {
         if (this.state == 5 || this.state == 6) {
             // don't reuse disconnecting/disconnected transports

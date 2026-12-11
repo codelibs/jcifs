@@ -661,6 +661,9 @@ class SmbTreeImpl implements SmbTreeInternal {
                         this.connectionState.set(0);
                     }
                     throw se;
+                } catch (final RuntimeException e) {
+                    this.connectionState.set(0);
+                    throw e;
                 } finally {
                     transport.notifyAll();
                 }

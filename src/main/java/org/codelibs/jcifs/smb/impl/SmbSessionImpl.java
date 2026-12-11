@@ -487,6 +487,13 @@ final class SmbSessionImpl implements SmbSessionInternal {
                      */
                     this.uid = 0;
 
+                    // external hashes only fit the legacy session setup; refusing them before an NTLMSSP exchange starts
+                    // keeps its failure away from the shared transport
+                    if (this.credentials instanceof final NtlmPasswordAuthenticator npa && NtlmPasswordAuthenticator.hasExternalHashes(npa)
+                            && (trans.isSMB2() || trans.hasCapability(SmbConstants.CAP_EXTENDED_SECURITY))) {
+                        throw new SmbAuthException("Externally supplied password hashes cannot be used with extended security");
+                    }
+
                     if (trans.isSMB2()) {
                         return sessionSetupSMB2(trans, this.targetDomain, (ServerMessageBlock2Request<?>) chained, chainedResponse);
                     }

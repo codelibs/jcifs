@@ -124,6 +124,9 @@ public class NtlmHttpFilter implements Filter {
             }
         }
 
+        // a server that maps unknown users to the guest account must not authenticate them
+        p.setProperty("jcifs.client.allowGuestFallback", "false");
+
         try {
             this.defaultDomain = p.getProperty("jcifs.client.domain");
             this.domainController = p.getProperty("jcifs.http.domainController");
@@ -233,8 +236,14 @@ public class NtlmHttpFilter implements Filter {
                 ntlm = new NtlmPasswordAuthentication(getTransportContext(), domain, user, password);
                 dc = getTransportContext().getNameServiceClient().getByName(this.domainController, true);
             }
+            // anonymous and guest logons succeed without proving anything about the client
+            if (ntlm.isAnonymous() || ntlm.isGuest() || !NtlmSsp.isNamedUser(ntlm.getUserDomain(), ntlm.getUsername())) {
+                log.warn("NtlmHttpFilter: rejected anonymous or guest logon");
+                sendUnauthorized(resp, offerBasic);
+                return null;
+            }
             try {
-                getTransportContext().getTransportPool().logon(getTransportContext(), dc);
+                getTransportContext().getTransportPool().logon(getTransportContext().withCredentials(ntlm), dc);
 
                 if (log.isDebugEnabled()) {
                     log.debug("NtlmHttpFilter: " + ntlm + " successfully authenticated against " + dc);
@@ -252,13 +261,7 @@ public class NtlmHttpFilter implements Filter {
                         ssn.removeAttribute("NtlmHttpAuth");
                     }
                 }
-                resp.setHeader("WWW-Authenticate", "NTLM");
-                if (offerBasic) {
-                    resp.addHeader("WWW-Authenticate", "Basic realm=\"" + this.realm + "\"");
-                }
-                resp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                resp.setContentLength(0); /* Marcel Feb-15-2005 */
-                resp.flushBuffer();
+                sendUnauthorized(resp, offerBasic);
                 return null;
             }
             req.getSession().setAttribute("NtlmHttpAuth", ntlm);
@@ -277,6 +280,16 @@ public class NtlmHttpFilter implements Filter {
         }
 
         return ntlm;
+    }
+
+    private void sendUnauthorized(final HttpServletResponse resp, final boolean offerBasic) throws IOException {
+        resp.setHeader("WWW-Authenticate", "NTLM");
+        if (offerBasic) {
+            resp.addHeader("WWW-Authenticate", "Basic realm=\"" + this.realm + "\"");
+        }
+        resp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        resp.setContentLength(0); /* Marcel Feb-15-2005 */
+        resp.flushBuffer();
     }
 
     private synchronized NtlmChallenge getChallengeForDomain(final String domain) throws UnknownHostException, ServletException {

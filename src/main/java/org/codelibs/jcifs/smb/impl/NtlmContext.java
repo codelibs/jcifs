@@ -292,6 +292,12 @@ public class NtlmContext implements SSPContext {
      * @throws CIFSException if a CIFS protocol error occurs
      */
     protected Type3Message createType3Message(final Type2Message msg2) throws GeneralSecurityException, CIFSException {
+        if (NtlmPasswordAuthenticator.hasExternalHashes(this.auth)) {
+            // The responses were computed by a third party against another challenge, so they cannot be used here.
+            // Answering with the (empty) password of this object instead would authenticate something else.
+            throw new SmbAuthException("Externally supplied password hashes cannot be used with NTLMSSP");
+        }
+
         if (this.auth instanceof NtlmNtHashAuthenticator) {
             return new Type3Message(this.transportContext, msg2, this.targetName, this.auth.getNTHash(), this.auth.getUserDomain(),
                     this.auth.getUsername(), this.workstation, this.ntlmsspFlags);

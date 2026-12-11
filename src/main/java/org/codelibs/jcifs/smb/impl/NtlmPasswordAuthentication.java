@@ -149,12 +149,11 @@ public class NtlmPasswordAuthentication extends NtlmPasswordAuthenticator {
      */
     protected static void cloneInternal(final NtlmPasswordAuthentication to, final NtlmPasswordAuthentication from) {
         to.context = from.context;
+        NtlmPasswordAuthenticator.cloneInternal(to, from);
         if (from.hashesExternal) {
             to.hashesExternal = true;
             to.ansiHash = from.ansiHash != null ? Arrays.copyOf(from.ansiHash, from.ansiHash.length) : null;
             to.unicodeHash = from.unicodeHash != null ? Arrays.copyOf(from.unicodeHash, from.unicodeHash.length) : null;
-        } else {
-            NtlmPasswordAuthenticator.cloneInternal(to, from);
         }
     }
 
@@ -169,21 +168,18 @@ public class NtlmPasswordAuthentication extends NtlmPasswordAuthenticator {
      */
     @Override
     public boolean equals(final Object obj) {
-        if (super.equals(obj)) {
-            if (!(obj instanceof final NtlmPasswordAuthentication ntlm)) {
-                return !this.areHashesExternal();
-            }
-            if (this.areHashesExternal() && ntlm.areHashesExternal()) {
-                return Arrays.equals(this.ansiHash, ntlm.ansiHash) && Arrays.equals(this.unicodeHash, ntlm.unicodeHash);
-                /*
-                 * This still isn't quite right. If one npa object does not have external
-                 * hashes and the other does then they will not be considered equal even
-                 * though they may be.
-                 */
-            }
+        if (!super.equals(obj)) {
+            return false;
+        }
+        final boolean otherExternal = obj instanceof final NtlmPasswordAuthentication ntlm && ntlm.areHashesExternal();
+        if (this.areHashesExternal() != otherExternal) {
+            return false;
+        }
+        if (!otherExternal) {
             return true;
         }
-        return false;
+        final NtlmPasswordAuthentication ntlm = (NtlmPasswordAuthentication) obj;
+        return Arrays.equals(this.ansiHash, ntlm.ansiHash) && Arrays.equals(this.unicodeHash, ntlm.unicodeHash);
     }
 
     /**

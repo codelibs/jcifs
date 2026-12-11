@@ -150,6 +150,9 @@ public class NetworkExplorer extends HttpServlet {
                 this.realm = "jCIFS";
             }
             this.defaultDomain = p.getProperty("jcifs.client.domain");
+            if (!this.credentialsSupplied) {
+                p.setProperty("jcifs.client.allowGuestFallback", "false");
+            }
             this.transportContext = new BaseContext(new PropertyConfiguration(p));
         } catch (final CIFSException ex) {
             throw new ServletException("Failed to initialize CIFS context", ex);
@@ -521,7 +524,6 @@ public class NetworkExplorer extends HttpServlet {
 
     @Override
     public void doGet(final HttpServletRequest req, final HttpServletResponse resp) throws IOException, ServletException {
-        Address dc;
         String msg, pathInfo, server = null;
         boolean offerBasic, possibleWorkgroup = true;
         NtlmPasswordAuthentication ntlm = null;
@@ -542,15 +544,19 @@ public class NetworkExplorer extends HttpServlet {
 
         if (msg != null && (msg.startsWith("NTLM ") || offerBasic && msg.startsWith("Basic "))) {
 
-            if (msg.startsWith("NTLM ")) {
-                byte[] challenge;
-                final NameServiceClient nameServiceClient = getTransportContext().getNameServiceClient();
+            final NameServiceClient nameServiceClient = getTransportContext().getNameServiceClient();
+            Address dc = null;
+            if (msg.startsWith("NTLM ") || !this.credentialsSupplied) {
                 if (pathInfo == null || server == null) {
                     final String mb = nameServiceClient.getNbtByName(NbtAddress.MASTER_BROWSER_NAME, 0x01, null).getHostAddress();
                     dc = nameServiceClient.getByName(mb);
                 } else {
                     dc = nameServiceClient.getByName(server, possibleWorkgroup);
                 }
+            }
+
+            if (msg.startsWith("NTLM ")) {
+                byte[] challenge;
 
                 req.getSession(); /* ensure session id is set for cluster env. */
                 challenge = getTransportContext().getTransportPool().getChallenge(getTransportContext(), dc);
@@ -571,6 +577,18 @@ public class NetworkExplorer extends HttpServlet {
                 ntlm = new NtlmPasswordAuthentication(getTransportContext(), domain, user, password);
             }
 
+            // without configured credentials, this logon is what protects the content
+            if (!this.credentialsSupplied && !logon(dc, ntlm)) {
+                resp.setHeader("WWW-Authenticate", "NTLM");
+                if (offerBasic) {
+                    resp.addHeader("WWW-Authenticate", "Basic realm=\"" + this.realm + "\"");
+                }
+                resp.setHeader("Connection", "close");
+                resp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                resp.flushBuffer();
+                return;
+            }
+
             req.getSession().setAttribute("npa-" + server, ntlm);
 
         } else if (!this.credentialsSupplied) {
@@ -589,7 +607,8 @@ public class NetworkExplorer extends HttpServlet {
             }
         }
 
-        try (SmbFile file = openFile(pathInfo, server)) {
+        try (SmbFile file = openFile(pathInfo, server,
+                this.credentialsSupplied ? getTransportContext() : getTransportContext().withCredentials(ntlm))) {
             if (file.isDirectory()) {
                 doDirectory(req, resp, file);
             } else {
@@ -640,15 +659,32 @@ public class NetworkExplorer extends HttpServlet {
      * @return
      * @throws MalformedURLException
      */
-    private SmbFile openFile(final String pathInfo, final String server) throws MalformedURLException {
+    private SmbFile openFile(final String pathInfo, final String server, final CIFSContext context) throws MalformedURLException {
         SmbFile file;
 
         if (server == null) {
-            file = new SmbFile("smb://", getTransportContext());
+            file = new SmbFile("smb://", context);
         } else {
-            file = new SmbFile("smb:/" + pathInfo, getTransportContext());
+            file = new SmbFile("smb:/" + pathInfo, context);
         }
         return file;
+    }
+
+    /**
+     * Validates the credentials presented by the HTTP client by logging on with them.
+     */
+    private boolean logon(final Address dc, final NtlmPasswordAuthentication ntlm) throws CIFSException {
+        // anonymous and guest logons succeed without proving anything about the client
+        if (ntlm.isAnonymous() || ntlm.isGuest() || !NtlmSsp.isNamedUser(ntlm.getUserDomain(), ntlm.getUsername())) {
+            return false;
+        }
+        try {
+            getTransportContext().getTransportPool().logon(getTransportContext().withCredentials(ntlm), dc);
+            return true;
+        } catch (final SmbAuthException sae) {
+            log.warn("Authentication failed", sae);
+            return false;
+        }
     }
 
     /**

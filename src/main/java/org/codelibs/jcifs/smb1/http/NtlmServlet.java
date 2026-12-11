@@ -139,9 +139,15 @@ public abstract class NtlmServlet extends HttpServlet {
                 user = index != -1 ? user.substring(index + 1) : user;
                 ntlm = new NtlmPasswordAuthentication(domain, user, password);
             }
-            try {
-                SmbSession.logon(dc, ntlm);
-            } catch (final SmbAuthException sae) {
+            boolean authenticated = NtlmSsp.isNamedUser(ntlm.getDomain(), ntlm.getUsername());
+            if (authenticated) {
+                try {
+                    SmbSession.logon(dc, ntlm);
+                } catch (final SmbAuthException sae) {
+                    authenticated = false;
+                }
+            }
+            if (!authenticated) {
                 response.setHeader("WWW-Authenticate", "NTLM");
                 if (offerBasic) {
                     response.addHeader("WWW-Authenticate", "Basic realm=\"" + realm + "\"");

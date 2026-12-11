@@ -206,6 +206,17 @@ public class NtlmHttpFilter implements Filter {
                 ntlm = new NtlmPasswordAuthentication(domain, user, password);
                 dc = UniAddress.getByName(domainController, true);
             }
+            // anonymous and guest logons succeed without proving anything about the client
+            if (!NtlmSsp.isNamedUser(ntlm.getDomain(), ntlm.getUsername())) {
+                resp.setHeader("WWW-Authenticate", "NTLM");
+                if (offerBasic) {
+                    resp.addHeader("WWW-Authenticate", "Basic realm=\"" + realm + "\"");
+                }
+                resp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                resp.setContentLength(0);
+                resp.flushBuffer();
+                return null;
+            }
             try {
 
                 SmbSession.logon(dc, ntlm);

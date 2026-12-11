@@ -516,15 +516,36 @@ public class NetworkExplorer extends HttpServlet {
         return new String(out, 0, i);
     }
 
+    /**
+     * Validates the credentials presented by the HTTP client by logging on with them. Reading content is not enough:
+     * a refused logon to a server is retried anonymously when its shares are listed.
+     */
+    private static boolean logon(final UniAddress dc, final NtlmPasswordAuthentication ntlm) throws SmbException {
+        // anonymous and guest logons succeed without proving anything about the client
+        if (!NtlmSsp.isNamedUser(ntlm.getDomain(), ntlm.getUsername())) {
+            return false;
+        }
+        try {
+            SmbSession.logon(dc, ntlm);
+            return true;
+        } catch (final SmbAuthException sae) {
+            return false;
+        }
+    }
+
     @Override
     public void doGet(final HttpServletRequest req, final HttpServletResponse resp) throws IOException, ServletException {
-        UniAddress dc;
         String msg, pathInfo, server = null;
         boolean offerBasic, possibleWorkgroup = true;
         NtlmPasswordAuthentication ntlm = null;
         final HttpSession ssn = req.getSession(false);
 
         pathInfo = req.getPathInfo();
+        // a query in the path would make SmbFile connect to another server than the one the client logged on to
+        if (pathInfo != null && pathInfo.indexOf('?') >= 0) {
+            resp.sendError(HttpServletResponse.SC_BAD_REQUEST);
+            return;
+        }
         if (pathInfo != null) {
             int i;
             server = parseServerAndShare(pathInfo);
@@ -539,15 +560,18 @@ public class NetworkExplorer extends HttpServlet {
 
         if (msg != null && (msg.startsWith("NTLM ") || offerBasic && msg.startsWith("Basic "))) {
 
-            if (msg.startsWith("NTLM ")) {
-                byte[] challenge;
-
+            UniAddress dc = null;
+            if (msg.startsWith("NTLM ") || !credentialsSupplied) {
                 if (pathInfo == null || server == null) {
                     final String mb = NbtAddress.getByName(NbtAddress.MASTER_BROWSER_NAME, 0x01, null).getHostAddress();
                     dc = UniAddress.getByName(mb);
                 } else {
                     dc = UniAddress.getByName(server, possibleWorkgroup);
                 }
+            }
+
+            if (msg.startsWith("NTLM ")) {
+                byte[] challenge;
 
                 req.getSession(); /* ensure session id is set for cluster env. */
                 challenge = SmbSession.getChallenge(dc);
@@ -566,6 +590,18 @@ public class NetworkExplorer extends HttpServlet {
                 final String domain = index != -1 ? user.substring(0, index) : defaultDomain;
                 user = index != -1 ? user.substring(index + 1) : user;
                 ntlm = new NtlmPasswordAuthentication(domain, user, password);
+            }
+
+            // without configured credentials, this logon is what protects the content
+            if (!credentialsSupplied && !logon(dc, ntlm)) {
+                resp.setHeader("WWW-Authenticate", "NTLM");
+                if (offerBasic) {
+                    resp.addHeader("WWW-Authenticate", "Basic realm=\"" + realm + "\"");
+                }
+                resp.setHeader("Connection", "close");
+                resp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                resp.flushBuffer();
+                return;
             }
 
             req.getSession().setAttribute("npa-" + server, ntlm);

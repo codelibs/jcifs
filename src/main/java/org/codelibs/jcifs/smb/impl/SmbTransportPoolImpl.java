@@ -340,10 +340,22 @@ public class SmbTransportPoolImpl implements SmbTransportPool {
     public void logon(final CIFSContext tf, final Address dc, final int port) throws SmbException {
         try (SmbTransportInternal smbTransport = tf.getTransportPool()
                 .getSmbTransport(tf, dc, port, false, tf.getConfig().isIpcSigningEnforced())
-                .unwrap(SmbTransportInternal.class);
-                SmbSessionInternal smbSession = smbTransport.getSmbSession(tf, dc.getHostName(), null).unwrap(SmbSessionInternal.class);
-                SmbTreeInternal tree = smbSession.getSmbTree(tf.getConfig().getLogonShare(), null).unwrap(SmbTreeInternal.class)) {
-            tree.connectLogon(tf);
+                .unwrap(SmbTransportInternal.class)) {
+            final SmbSessionInternal session = smbTransport.getSmbSession(tf, dc.getHostName(), null).unwrap(SmbSessionInternal.class);
+            boolean loggedOn = false;
+            try {
+                try (SmbSessionInternal smbSession = session;
+                        SmbTreeInternal tree = smbSession.getSmbTree(tf.getConfig().getLogonShare(), null).unwrap(SmbTreeInternal.class)) {
+                    tree.connectLogon(tf);
+                    loggedOn = true;
+                }
+            } finally {
+                // rejected credentials would otherwise stay on the pooled transport until it is closed
+                if (!loggedOn && smbTransport instanceof final SmbTransportImpl transport && session instanceof final SmbSessionImpl failed
+                        && !failed.isConnected()) {
+                    transport.discardSession(failed);
+                }
+            }
         }
     }
 

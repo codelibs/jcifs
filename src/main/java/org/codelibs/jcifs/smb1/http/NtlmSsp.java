@@ -115,7 +115,10 @@ public class NtlmSsp implements NtlmFlags {
                 if (ntResponse == null) {
                     ntResponse = new byte[0];
                 }
-                return new NtlmPasswordAuthentication(type3.getDomain(), type3.getUser(), challenge, lmResponse, ntResponse);
+                // both NTLM versions send at least 24 bytes: anything shorter is not an authentication attempt
+                if (ntResponse.length >= 24) {
+                    return new NtlmPasswordAuthentication(type3.getDomain(), type3.getUser(), challenge, lmResponse, ntResponse);
+                }
             }
         } else {
             resp.setHeader("WWW-Authenticate", "NTLM");
@@ -126,4 +129,18 @@ public class NtlmSsp implements NtlmFlags {
         return null;
     }
 
+    /**
+     * Whether the names sent by an HTTP client identify one particular user. Anything a server could read as no user
+     * at all (an anonymous logon, which succeeds without proving anything) or as the guest account is refused.
+     */
+    static boolean isNamedUser(final String domain, final String username) {
+        if (username == null || username.isBlank() || "guest".equalsIgnoreCase(username.strip())) {
+            return false;
+        }
+        // names are sent NUL terminated on some paths, and a server may split them at a separator
+        if (username.indexOf('\\') >= 0 || username.indexOf('/') >= 0 || username.startsWith("@") || username.endsWith("@")) {
+            return false;
+        }
+        return username.chars().noneMatch(Character::isISOControl) && (domain == null || domain.chars().noneMatch(Character::isISOControl));
+    }
 }

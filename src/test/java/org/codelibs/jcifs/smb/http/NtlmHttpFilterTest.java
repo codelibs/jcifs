@@ -5,7 +5,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -17,12 +19,17 @@ import java.util.Map;
 import java.util.Properties;
 
 import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.Configuration;
+import org.codelibs.jcifs.smb.NameServiceClient;
+import org.codelibs.jcifs.smb.SmbTransportPool;
 import org.codelibs.jcifs.smb.config.PropertyConfiguration;
 import org.codelibs.jcifs.smb.context.BaseContext;
 import org.codelibs.jcifs.smb.impl.NtlmPasswordAuthentication;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -306,5 +313,46 @@ class NtlmHttpFilterTest {
         when(filterConfig.getInitParameter(anyString())).thenAnswer(invocation -> initParams.get(invocation.getArgument(0)));
 
         filter.init(filterConfig);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "TEST_DOMAIN\\alice:secret", "\\:", "guest:x", ":", "\u0000:", "\u0000alice:x", "TEST_DOMAIN\\\\alice:x",
+            "@alice:x", " :x" })
+    void testDoFilter_basicAuthOnlyClientCredentialsAreValidated(final String userPass) throws Exception {
+        final Map<String, String> initParams = new HashMap<>();
+        initParams.put("jcifs.client.domain", "TEST_DOMAIN");
+        initParams.put("jcifs.http.domainController", "dc.test.com");
+        initParams.put("jcifs.http.enableBasic", "true");
+        initParams.put("jcifs.http.insecureBasic", "true");
+        when(filterConfig.getInitParameterNames()).thenReturn(Collections.enumeration(initParams.keySet()));
+        when(filterConfig.getInitParameter(anyString())).thenAnswer(invocation -> initParams.get(invocation.getArgument(0)));
+        filter.init(filterConfig);
+
+        final CIFSContext serverContext = mock(CIFSContext.class);
+        final CIFSContext clientContext = mock(CIFSContext.class);
+        final Configuration configuration = mock(Configuration.class);
+        final SmbTransportPool pool = mock(SmbTransportPool.class);
+        final NameServiceClient names = mock(NameServiceClient.class);
+        lenient().when(serverContext.getConfig()).thenReturn(configuration);
+        lenient().when(serverContext.getTransportPool()).thenReturn(pool);
+        lenient().when(serverContext.getNameServiceClient()).thenReturn(names);
+        lenient().when(serverContext.withCredentials(any())).thenReturn(clientContext);
+        final java.lang.reflect.Field field = NtlmHttpFilter.class.getDeclaredField("transportContext");
+        field.setAccessible(true);
+        field.set(filter, serverContext);
+        when(request.getHeader("Authorization"))
+                .thenReturn("Basic " + java.util.Base64.getEncoder().encodeToString(userPass.getBytes("US-ASCII")));
+
+        filter.doFilter(request, response, filterChain);
+
+        verify(pool, never()).logon(same(serverContext), any());
+        if (userPass.endsWith("alice:secret")) {
+            verify(pool).logon(same(clientContext), any());
+            verify(filterChain).doFilter(any(), any());
+        } else {
+            verify(pool, never()).logon(any(), any());
+            verify(response).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            verify(filterChain, never()).doFilter(any(), any());
+        }
     }
 }
