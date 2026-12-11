@@ -109,6 +109,64 @@ class LogonFailureStateTest {
         verify(transport, discarded ? org.mockito.Mockito.times(1) : never()).discardSession(session);
     }
 
+    @ParameterizedTest
+    @CsvSource({ "false, true", "true, true", "true, false" })
+    void sessionOfAnHttpClientIsLoggedOffWhateverTheOutcome(final boolean fails, final boolean connected) throws Exception {
+        final CIFSContext context = mock(CIFSContext.class);
+        final Configuration config = new PropertyConfiguration(new Properties());
+        when(context.getConfig()).thenReturn(config);
+        // the responses an HTTP client computed against another challenge
+        when(context.getCredentials())
+                .thenReturn(new NtlmPasswordAuthentication("DOMAIN", "alice", new byte[8], new byte[24], new byte[24]));
+        final SmbTransportPoolImpl pool = spy(new SmbTransportPoolImpl());
+        when(context.getTransportPool()).thenReturn(pool);
+        final Address address = mock(Address.class);
+        final SmbTransportImpl transport = mock(SmbTransportImpl.class);
+        final SmbSessionImpl session = mock(SmbSessionImpl.class);
+        final SmbTreeImpl tree = mock(SmbTreeImpl.class);
+        doReturn(transport).when(pool).getSmbTransport(any(), any(Address.class), anyInt(), anyBoolean(), anyBoolean());
+        when(transport.unwrap(any())).thenReturn(transport);
+        when(transport.getSmbSession(any(), any(), any())).thenReturn(session);
+        when(session.unwrap(any())).thenReturn(session);
+        when(session.getSmbTree(any(), any())).thenReturn(tree);
+        when(tree.unwrap(any())).thenReturn(tree);
+        when(session.isConnected()).thenReturn(connected);
+        if (fails) {
+            doThrow(new SmbAuthException("rejected")).when(tree).connectLogon(context);
+            assertThrows(SmbAuthException.class, () -> pool.logon(context, address));
+        } else {
+            pool.logon(context, address);
+        }
+
+        verify(session).logoff(false, false);
+        verify(transport).discardSession(session);
+    }
+
+    @Test
+    void sessionOfOrdinaryCredentialsIsKeptForReuse() throws Exception {
+        final CIFSContext context = mock(CIFSContext.class);
+        final Configuration config = new PropertyConfiguration(new Properties());
+        when(context.getConfig()).thenReturn(config);
+        when(context.getCredentials()).thenReturn(new NtlmPasswordAuthenticator("DOMAIN", "alice", "secret"));
+        final SmbTransportPoolImpl pool = spy(new SmbTransportPoolImpl());
+        when(context.getTransportPool()).thenReturn(pool);
+        final SmbTransportImpl transport = mock(SmbTransportImpl.class);
+        final SmbSessionImpl session = mock(SmbSessionImpl.class);
+        final SmbTreeImpl tree = mock(SmbTreeImpl.class);
+        doReturn(transport).when(pool).getSmbTransport(any(), any(Address.class), anyInt(), anyBoolean(), anyBoolean());
+        when(transport.unwrap(any())).thenReturn(transport);
+        when(transport.getSmbSession(any(), any(), any())).thenReturn(session);
+        when(session.unwrap(any())).thenReturn(session);
+        when(session.getSmbTree(any(), any())).thenReturn(tree);
+        when(tree.unwrap(any())).thenReturn(tree);
+        when(session.isConnected()).thenReturn(true);
+
+        pool.logon(context, mock(Address.class));
+
+        verify(session, never()).logoff(anyBoolean(), anyBoolean());
+        verify(transport, never()).discardSession(session);
+    }
+
     @Test
     void discardKeepsSessionsThatAreInUse() throws Exception {
         final CIFSContext context = new BaseContext(new PropertyConfiguration(new Properties()));

@@ -20,11 +20,13 @@ package org.codelibs.jcifs.smb1;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.net.InetAddress;
 import java.time.Duration;
 
 import org.junit.jupiter.api.Test;
@@ -62,5 +64,19 @@ class LogonFailureStateTest {
             assertThrows(IllegalStateException.class, () -> tree.treeConnect(null, null));
         });
         assertEquals(0, tree.connectionState);
+    }
+
+    @Test
+    void refusedLogonDoesNotLeaveASessionOnTheConnection() throws Exception {
+        final UniAddress dc = new UniAddress(InetAddress.getByAddress("localhost", new byte[] { 127, 0, 0, 1 }));
+        // nothing listens on this port, so every logon fails
+        final int port = 1;
+        final SmbTransport transport = SmbTransport.getSmbTransport(dc, port);
+
+        assertThrows(SmbException.class,
+                () -> SmbSession.logon(dc, port, new NtlmPasswordAuthentication("", "alice", new byte[8], new byte[24], new byte[24])));
+        assertThrows(SmbException.class, () -> SmbSession.logon(dc, port, new NtlmPasswordAuthentication("", "bob", "secret")));
+
+        assertTrue(transport.sessions.isEmpty());
     }
 }
