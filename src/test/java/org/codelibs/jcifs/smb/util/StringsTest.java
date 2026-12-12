@@ -346,7 +346,9 @@ class StringsTest {
         @CsvSource({ "'smb://user:password@server/share', 'smb://user:******@server/share'",
                 "'smb://domain\\user:secret@host/path', 'smb://domain\\user:******@host/path'",
                 "'smb2://admin:admin123@192.168.1.1/folder', 'smb2://admin:******@192.168.1.1/folder'",
-                "'smbs://test:p@ssw0rd@example.com/share', 'smbs://test:******@example.com/share'" })
+                "'smbs://test:p@ssw0rd@example.com/share', 'smbs://test:******@example.com/share'",
+                "'smb://dom;user:p@ss@server/share/x@y.txt', 'smb://dom;user:******@server/share/x@y.txt'",
+                "'smb://user@example.com:secret@server/share', 'smb://user@example.com:******@server/share'" })
         void testMaskSecretValueWithCredentials(String input, String expected) {
             // When
             String result = Strings.maskSecretValue(input);
@@ -358,7 +360,9 @@ class StringsTest {
         @ParameterizedTest
         @DisplayName("maskSecretValue should not mask non-SMB URLs or URLs without credentials")
         @ValueSource(strings = { "http://user:password@server/path", "smb://server/share", "smb://server/share/file.txt",
-                "regular string with no URL", "smb://server:445/share" })
+                "regular string with no URL", "smb://server:445/share", "smb://server/share/at@sign.txt", "smb1://server/share/at@sign.txt",
+                "smb://server/share/dir@1/file.txt", "smb://server:445/share/a@b", "smb://user@server/share/a@b",
+                "smb://user@[fe80::1]/share/a@b" })
         void testMaskSecretValueWithoutCredentials(String input) {
             // When
             String result = Strings.maskSecretValue(input);
