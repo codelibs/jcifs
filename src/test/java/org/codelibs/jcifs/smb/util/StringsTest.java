@@ -348,7 +348,9 @@ class StringsTest {
                 "'smb2://admin:admin123@192.168.1.1/folder', 'smb2://admin:******@192.168.1.1/folder'",
                 "'smbs://test:p@ssw0rd@example.com/share', 'smbs://test:******@example.com/share'",
                 "'smb://dom;user:p@ss@server/share/x@y.txt', 'smb://dom;user:******@server/share/x@y.txt'",
-                "'smb://user@example.com:secret@server/share', 'smb://user@example.com:******@server/share'" })
+                "'smb://user@example.com:secret@server/share', 'smb://user@example.com:******@server/share'",
+                "'smb://user:pass@server:445/share', 'smb://user:******@server:445/share'",
+                "'smb://user:pass@[fe80::1]/share', 'smb://user:******@[fe80::1]/share'" })
         void testMaskSecretValueWithCredentials(String input, String expected) {
             // When
             String result = Strings.maskSecretValue(input);
