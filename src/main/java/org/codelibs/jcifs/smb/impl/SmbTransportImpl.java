@@ -502,15 +502,12 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                     this.socket.close();
                     break;
                 default:
-                    disconnect(true);
                     throw new NbtException(NbtException.ERR_SSN_SRVC, errorCode);
                 }
                 break;
             case -1:
-                disconnect(true);
                 throw new NbtException(NbtException.ERR_SSN_SRVC, NbtException.CONNECTION_REFUSED);
             default:
-                disconnect(true);
                 throw new NbtException(NbtException.ERR_SSN_SRVC, 0);
             }
         } while ((calledName.name = this.address.nextCalledName(tc)) != null);
@@ -724,6 +721,30 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
 
     @Override
     protected void doConnect() throws IOException {
+        try {
+            connectAndNegotiate();
+        } catch (final IOException | RuntimeException | Error e) {
+            closeFailedSocket(e);
+            throw e;
+        }
+    }
+
+    // The transport is not connected yet, so disconnect() cannot release this socket.
+    private void closeFailedSocket(final Throwable failure) {
+        final Socket failed = this.socket;
+        this.socket = null;
+        this.in = null;
+        this.out = null;
+        if (failed != null) {
+            try {
+                failed.close();
+            } catch (final IOException e) {
+                failure.addSuppressed(e);
+            }
+        }
+    }
+
+    private void connectAndNegotiate() throws IOException {
         /*
          * Negotiate Protocol Request / Response
          */
@@ -738,6 +759,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
             if (!getContext().getConfig().isPort139FailoverEnabled()) {
                 throw ce;
             }
+            closeFailedSocket(ce);
             this.port = this.port == 0 || this.port == DEFAULT_PORT ? 139 : DEFAULT_PORT;
             this.smb2 = false;
             this.mid.set(0);
