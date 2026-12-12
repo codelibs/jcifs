@@ -17,15 +17,18 @@ package org.codelibs.jcifs.smb1;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -51,6 +54,41 @@ class SmbConnectTimeoutTest {
                         (Transport) context.getTransportPool().getSmbTransport(context, address, server.getLocalPort(), true)) {
             assertThrows(ConnectionTimeoutException.class, () -> transport.connect(500));
             assertPeerClosed(server);
+        } finally {
+            context.close();
+        }
+    }
+
+    @Test
+    void interruptCancelsConnectWithoutATimeout() throws Exception {
+        final BaseContext context = new BaseContext(new PropertyConfiguration(new Properties()));
+        final InetAddress local = InetAddress.getLoopbackAddress();
+        final org.codelibs.jcifs.smb.Address address = new org.codelibs.jcifs.smb.netbios.UniAddress(local);
+        try (ServerSocket server = new ServerSocket(0, 1, local);
+                Transport transport =
+                        (Transport) context.getTransportPool().getSmbTransport(context, address, server.getLocalPort(), true)) {
+            final FutureTask<Boolean> result = new FutureTask<>(() -> {
+                final IOException failure = assertThrows(IOException.class, () -> transport.connect(0));
+                assertInstanceOf(InterruptedException.class, failure.getCause());
+                return Thread.currentThread().isInterrupted();
+            });
+            final Thread caller = new Thread(result);
+            caller.setDaemon(true);
+            server.setSoTimeout(3000);
+            caller.start();
+            try (Socket peer = server.accept()) {
+                peer.setSoTimeout(3000);
+                // Wait for the complete request, then leave the worker waiting for a reply.
+                final DataInputStream input = new DataInputStream(peer.getInputStream());
+                final int size = input.readInt();
+                assertTrue(size > 0);
+                input.skipNBytes(size);
+                caller.interrupt();
+                assertTrue(result.get(3, TimeUnit.SECONDS), "connect should restore the caller's interrupt status");
+                assertEquals(-1, input.read(), "the negotiating socket should be closed");
+            } finally {
+                caller.interrupt();
+            }
         } finally {
             context.close();
         }
