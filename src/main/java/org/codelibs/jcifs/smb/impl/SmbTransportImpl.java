@@ -114,7 +114,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
     private final InetAddress localAddr;
     private final int localPort;
     private final Address address;
-    private Socket socket;
+    private volatile Socket socket;
     private int port;
     private final AtomicLong mid = new AtomicLong();
     private OutputStream out;
@@ -243,7 +243,8 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
      */
     boolean isConnectionPending() {
         final int st = this.state;
-        return (st == 0 || st == 1) && this.negotiated == null;
+        // The worker can have decoded a response before connect accepts it, or even after a timeout.
+        return st == 0 || st == 1;
     }
 
     /**
@@ -269,7 +270,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
      */
     SmbNegotiationResponse getNegotiateResponse() throws SmbException {
         try {
-            if (this.negotiated == null) {
+            if (isConnectionPending() || this.negotiated == null) {
                 connect(this.transportContext.getConfig().getResponseTimeout());
             }
         } catch (final IOException ioe) {
@@ -288,7 +289,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
      */
     @Override
     public boolean isSMB2() throws SmbException {
-        return this.smb2 || getNegotiateResponse() instanceof Smb2NegotiateResponse;
+        return !isConnectionPending() && this.smb2 || getNegotiateResponse() instanceof Smb2NegotiateResponse;
     }
 
     /**
@@ -328,7 +329,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
      */
     @Override
     public byte[] getServerEncryptionKey() {
-        if (this.negotiated == null) {
+        if (isConnectionPending() || this.negotiated == null) {
             return null;
         }
 
@@ -468,7 +469,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
         final CIFSContext tc = this.transportContext;
         final Name calledName = new Name(tc.getConfig(), this.address.firstCalledName(), 0x20, null);
         do {
-            this.socket = new Socket();
+            this.socket = createSocket();
             if (this.localAddr != null) {
                 this.socket.bind(new InetSocketAddress(this.localAddr, this.localPort));
             }
@@ -530,7 +531,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                     prt = DEFAULT_PORT; // 445
                 }
 
-                this.socket = new Socket();
+                this.socket = createSocket();
                 if (this.localAddr != null) {
                     this.socket.bind(new InetSocketAddress(this.localAddr, this.localPort));
                 }
@@ -721,6 +722,14 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
 
     @Override
     protected void doConnect() throws IOException {
+        // A timed-out worker may already have read part or all of the previous negotiation.
+        this.smb2 = false;
+        this.mid.set(0);
+        if (this.negotiated != null) {
+            this.negotiated = null;
+            this.tconHostName = null;
+            this.preauthIntegrityHash = new byte[64];
+        }
         try {
             connectAndNegotiate();
         } catch (final IOException | RuntimeException | Error e) {
@@ -756,14 +765,15 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
         try {
             resp = negotiate(this.port);
         } catch (final IOException ce) {
-            if (!getContext().getConfig().isPort139FailoverEnabled()) {
+            if (Thread.currentThread().isInterrupted() || !getContext().getConfig().isPort139FailoverEnabled()) {
                 throw ce;
             }
             closeFailedSocket(ce);
-            this.port = this.port == 0 || this.port == DEFAULT_PORT ? 139 : DEFAULT_PORT;
+            final int altPort = this.port == 0 || this.port == DEFAULT_PORT ? 139 : DEFAULT_PORT;
             this.smb2 = false;
             this.mid.set(0);
-            resp = negotiate(this.port);
+            resp = negotiate(altPort);
+            this.port = altPort;
         }
 
         if (resp == null || resp.getResponse() == null) {

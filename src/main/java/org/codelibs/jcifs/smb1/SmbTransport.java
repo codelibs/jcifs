@@ -217,7 +217,7 @@ public class SmbTransport extends Transport implements SmbConstants {
             socket.setSoTimeout( SO_TIMEOUT );
             */
 
-            socket = new Socket();
+            socket = createSocket();
             if (localAddr != null) {
                 socket.bind(new InetSocketAddress(localAddr, localPort));
             }
@@ -283,7 +283,7 @@ public class SmbTransport extends Transport implements SmbConstants {
                 }
                 socket.setSoTimeout( SO_TIMEOUT );
                 */
-                socket = new Socket();
+                socket = createSocket();
                 if (localAddr != null) {
                     socket.bind(new InetSocketAddress(localAddr, localPort));
                 }
