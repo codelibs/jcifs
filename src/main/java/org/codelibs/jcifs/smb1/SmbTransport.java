@@ -217,7 +217,7 @@ public class SmbTransport extends Transport implements SmbConstants {
             socket.setSoTimeout( SO_TIMEOUT );
             */
 
-            socket = new Socket();
+            socket = createSocket();
             if (localAddr != null) {
                 socket.bind(new InetSocketAddress(localAddr, localPort));
             }
@@ -249,15 +249,12 @@ public class SmbTransport extends Transport implements SmbConstants {
                     socket.close();
                     break;
                 default:
-                    disconnect(true);
                     throw new NbtException(NbtException.ERR_SSN_SRVC, errorCode);
                 }
                 break;
             case -1:
-                disconnect(true);
                 throw new NbtException(NbtException.ERR_SSN_SRVC, NbtException.CONNECTION_REFUSED);
             default:
-                disconnect(true);
                 throw new NbtException(NbtException.ERR_SSN_SRVC, 0);
             }
         } while ((calledName.name = address.nextCalledName()) != null);
@@ -286,7 +283,7 @@ public class SmbTransport extends Transport implements SmbConstants {
                 }
                 socket.setSoTimeout( SO_TIMEOUT );
                 */
-                socket = new Socket();
+                socket = createSocket();
                 if (localAddr != null) {
                     socket.bind(new InetSocketAddress(localAddr, localPort));
                 }
@@ -350,6 +347,30 @@ public class SmbTransport extends Transport implements SmbConstants {
 
     @Override
     protected void doConnect() throws IOException {
+        try {
+            connectAndNegotiate();
+        } catch (final IOException | RuntimeException | Error e) {
+            closeFailedSocket(e);
+            throw e;
+        }
+    }
+
+    // The transport is not connected yet, so disconnect() cannot release this socket.
+    private void closeFailedSocket(final Throwable failure) {
+        final Socket failed = this.socket;
+        this.socket = null;
+        this.in = null;
+        this.out = null;
+        if (failed != null) {
+            try {
+                failed.close();
+            } catch (final IOException e) {
+                failure.addSuppressed(e);
+            }
+        }
+    }
+
+    private void connectAndNegotiate() throws IOException {
         /*
          * Negotiate Protocol Request / Response
          */
@@ -358,6 +379,7 @@ public class SmbTransport extends Transport implements SmbConstants {
         try {
             negotiate(port, resp);
         } catch (final ConnectException | NoRouteToHostException nr) {
+            closeFailedSocket(nr);
             // Try an alternate port if there was an issue communicating to the server
             // Only set the alternate port to the port property if it was successful
             final int altPort = port == 0 || port == DEFAULT_PORT ? 139 : DEFAULT_PORT;
