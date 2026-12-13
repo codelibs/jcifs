@@ -22,11 +22,16 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
  * Coordinates the caller of connect with the transport's receive thread. The caller holds the transport
  * monitor throughout connect, so the worker must be able to finish using only this separate monitor.
  */
 public final class TransportConnector {
+
+    private static final Logger log = LoggerFactory.getLogger(TransportConnector.class);
 
     private Thread worker;
     private Socket pendingSocket;
@@ -124,12 +129,17 @@ public final class TransportConnector {
         } catch (final Exception | Error e) {
             error = e;
         }
+        final boolean abandoned;
         synchronized (this) {
-            this.failure = error;
+            abandoned = this.cancelled;
+            this.failure = abandoned ? null : error;
             this.pendingSocket = null;
             this.worker = null;
             notifyAll();
-            return !this.cancelled && error == null;
         }
+        if (abandoned && error != null) {
+            log.debug("Abandoned negotiation failed on {}", Thread.currentThread().getName(), error);
+        }
+        return !abandoned && error == null;
     }
 }
