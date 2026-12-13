@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -40,9 +41,63 @@ import org.codelibs.jcifs.smb.util.transport.Transport;
 import org.codelibs.jcifs.smb1.util.transport.Request;
 import org.codelibs.jcifs.smb1.util.transport.TransportException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
-/** A local peer accepts the negotiation request but never replies. */
+/** Connection cleanup during negotiation and reconnection. */
 class SmbConnectTimeoutTest {
+
+    @Test
+    void failedNegotiationClosesSocket() throws Exception {
+        final BaseContext context = new BaseContext(new PropertyConfiguration(new Properties()));
+        final InetAddress local = InetAddress.getLoopbackAddress();
+        final org.codelibs.jcifs.smb.Address address = new org.codelibs.jcifs.smb.netbios.UniAddress(local);
+        try (ServerSocket server = new ServerSocket(0, 1, local);
+                Transport transport =
+                        (Transport) context.getTransportPool().getSmbTransport(context, address, server.getLocalPort(), true)) {
+            assertFailedNegotiationClosesSocket(server, () -> transport.connect(15000));
+        } finally {
+            context.close();
+        }
+    }
+
+    @Test
+    void legacyFailedNegotiationClosesSocket() throws Exception {
+        final InetAddress local = InetAddress.getLoopbackAddress();
+        try (ServerSocket server = new ServerSocket(0, 1, local)) {
+            final SmbTransport transport = new SmbTransport(new UniAddress(local), server.getLocalPort(), null, 0);
+            assertFailedNegotiationClosesSocket(server, () -> transport.connect(15000));
+        }
+    }
+
+    private static void assertFailedNegotiationClosesSocket(final ServerSocket server, final Executable connect) throws Exception {
+        final FutureTask<IOException> result = new FutureTask<>(() -> assertThrows(IOException.class, connect));
+        final Thread caller = new Thread(result);
+        caller.setDaemon(true);
+        server.setSoTimeout(3000);
+        caller.start();
+        try (Socket peer = server.accept()) {
+            final DataInputStream input = readNegotiationRequest(peer);
+            // Both transports read the 32-byte SMB header before rejecting a payload shorter than 33 bytes.
+            final int size = SmbConstants.HEADER_LENGTH;
+            peer.getOutputStream().write(ByteBuffer.allocate(4 + size).putInt(size).put(ServerMessageBlock.header).array());
+
+            final IOException failure = result.get(3, TimeUnit.SECONDS);
+            final Throwable cause = failure instanceof final TransportException legacy ? legacy.getRootCause() : failure.getCause();
+            assertEquals("Invalid payload size: " + size, assertInstanceOf(IOException.class, cause).getMessage());
+            assertEquals(-1, input.read(), "negotiation failure should close the socket before the connect timeout");
+        } finally {
+            caller.interrupt();
+        }
+    }
+
+    private static DataInputStream readNegotiationRequest(final Socket peer) throws IOException {
+        peer.setSoTimeout(3000);
+        final DataInputStream input = new DataInputStream(peer.getInputStream());
+        final int size = input.readInt();
+        assertTrue(size > 0);
+        input.skipNBytes(size);
+        return input;
+    }
 
     @Test
     void timeoutClosesNegotiatingSocket() throws Exception {
@@ -77,12 +132,7 @@ class SmbConnectTimeoutTest {
             server.setSoTimeout(3000);
             caller.start();
             try (Socket peer = server.accept()) {
-                peer.setSoTimeout(3000);
-                // Wait for the complete request, then leave the worker waiting for a reply.
-                final DataInputStream input = new DataInputStream(peer.getInputStream());
-                final int size = input.readInt();
-                assertTrue(size > 0);
-                input.skipNBytes(size);
+                final DataInputStream input = readNegotiationRequest(peer);
                 caller.interrupt();
                 assertTrue(result.get(3, TimeUnit.SECONDS), "connect should restore the caller's interrupt status");
                 assertEquals(-1, input.read(), "the negotiating socket should be closed");
