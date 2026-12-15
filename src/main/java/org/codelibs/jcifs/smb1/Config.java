@@ -68,21 +68,13 @@ public class Config {
     public static String DEFAULT_OEM_ENCODING = "Cp850";
 
     static {
-        String filename;
         int level;
-        FileInputStream in = null;
 
         log = LogStream.getInstance();
 
-        try {
-            filename = System.getProperty("jcifs_smb1.properties");
-            if (filename != null && filename.length() > 1) {
-                in = new FileInputStream(filename);
-            }
+        final String filename = System.getProperty("jcifs_smb1.properties");
+        try (FileInputStream in = filename != null && filename.length() > 1 ? new FileInputStream(filename) : null) {
             Config.load(in);
-            if (in != null) {
-                in.close();
-            }
         } catch (final IOException ioe) {
             if (LogStream.level > 0) {
                 ioe.printStackTrace(log);

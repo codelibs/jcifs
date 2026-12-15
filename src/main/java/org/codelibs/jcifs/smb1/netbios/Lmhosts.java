@@ -75,7 +75,9 @@ public class Lmhosts {
                     lastModified = lm;
                     TAB.clear();
                     alt = 0;
-                    populate(new FileReader(f));
+                    try (FileReader reader = new FileReader(f)) {
+                        populate(reader);
+                    }
                 }
                 result = (NbtAddress) TAB.get(name);
             }
@@ -90,6 +92,12 @@ public class Lmhosts {
             }
         }
         return result;
+    }
+
+    private static void populateInclude(final String url) throws IOException {
+        try (InputStreamReader reader = new InputStreamReader(new SmbFileInputStream(url))) {
+            populate(reader);
+        }
     }
 
     static void populate(final Reader r) throws IOException {
@@ -108,7 +116,7 @@ public class Lmhosts {
 
                     if (alt > 0) {
                         try {
-                            populate(new InputStreamReader(new SmbFileInputStream(url)));
+                            populateInclude(url);
                         } catch (final IOException ioe) {
                             log.println("lmhosts URL: " + url);
                             ioe.printStackTrace(log);
@@ -127,7 +135,7 @@ public class Lmhosts {
                             }
                         }
                     } else {
-                        populate(new InputStreamReader(new SmbFileInputStream(url)));
+                        populateInclude(url);
                     }
                 } else if (line.startsWith("#BEGIN_ALTERNATE")) {
                     alt++;

@@ -163,9 +163,22 @@ class SmbTransportImplTest {
     }
 
     @Test
+    @DisplayName("a decoded response is provisional until connect accepts it")
+    void pendingUntilConnected() {
+        setField(transport, "negotiated", mock(SmbNegotiationResponse.class));
+        setField(transport, "state", 1);
+        assertTrue(transport.isConnectionPending());
+        setField(transport, "state", 0); // timed out
+        assertTrue(transport.isConnectionPending());
+        setField(transport, "state", 3);
+        assertFalse(transport.isConnectionPending());
+    }
+
+    @Test
     @DisplayName("capability query delegates to negotiation state")
     void hasCapability_delegates() throws Exception {
         // Arrange
+        setField(transport, "state", 3);
         SmbNegotiationResponse nego = mock(SmbNegotiationResponse.class);
         setField(transport, "negotiated", nego);
         when(nego.haveCapabilitiy(SmbConstants.CAP_DFS)).thenReturn(true);
@@ -178,6 +191,7 @@ class SmbTransportImplTest {
     @Test
     @DisplayName("SMB version detection via flag or response type")
     void isSMB2_variants() throws Exception {
+        setField(transport, "state", 3);
         // 1) smb2 flag set
         setField(transport, "smb2", true);
         assertTrue(transport.isSMB2());
@@ -223,6 +237,7 @@ class SmbTransportImplTest {
         assertNull(transport.getServerEncryptionKey());
 
         // SMB1 negotiation with server data
+        setField(transport, "state", 3);
         SmbComNegotiateResponse smb1 = new SmbComNegotiateResponse(ctx);
         ServerData sd = smb1.getServerData();
         sd.encryptionKey = new byte[] { 1, 2, 3 };
@@ -243,6 +258,7 @@ class SmbTransportImplTest {
         assertTrue(enforced.isSigningEnforced());
 
         // Negotiated required -> enforced true; negotiated enabled-only -> optional true
+        setField(transport, "state", 3);
         SmbNegotiationResponse nego = mock(SmbNegotiationResponse.class);
         setField(transport, "negotiated", nego);
         when(nego.isSigningNegotiated()).thenReturn(true);

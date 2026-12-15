@@ -18,16 +18,20 @@ package org.codelibs.jcifs.smb.util.transport;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.codelibs.jcifs.smb.RuntimeCIFSException;
 import org.codelibs.jcifs.smb.impl.RequestParam;
+import org.codelibs.jcifs.smb.internal.util.TransportConnector;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -105,6 +109,7 @@ public abstract class Transport implements Runnable, AutoCloseable {
     protected String name = "Transport" + id++;
     private volatile Thread thread;
     private volatile TransportException te;
+    private final TransportConnector connector = new TransportConnector();
 
     /**
      * Lock object for synchronizing input operations
@@ -555,6 +560,11 @@ public abstract class Transport implements Runnable, AutoCloseable {
      */
     protected abstract void doConnect() throws Exception;
 
+    /** Creates a socket that will be closed if the caller abandons this connection attempt. */
+    protected final Socket createSocket() throws IOException {
+        return this.connector.newSocket();
+    }
+
     /*
      * Tear down a connection. If the hard parameter is true, the diconnection
      * procedure should not initiate or wait for any outstanding requests on
@@ -579,123 +589,52 @@ public abstract class Transport implements Runnable, AutoCloseable {
      * @throws TransportException if the connection fails
      */
     public synchronized boolean connect(final long timeout) throws TransportException {
-        int st = this.state;
-        try {
-            switch (st) {
-            case 0:
-                break;
-            case 1:
-                // already connecting
-                this.thread.wait(timeout); /* wait for doConnect */
-                st = this.state;
-                switch (st) {
-                case 1: /* doConnect never returned */
-                    this.state = 6;
-                    cleanupThread(timeout);
-                    throw new ConnectionTimeoutException("Connection timeout");
-                case 2:
-                    if (this.te != null) { /* doConnect throw Exception */
-                        this.state = 4; /* error */
-                        cleanupThread(timeout);
-                        throw this.te;
-                    }
-                    this.state = 3; /* Success! */
-                    return true;
-                }
-                break;
-            case 3:
-                return true; // already connected
-            case 4:
-                this.state = 6;
-                throw new TransportException("Connection in error", this.te);
-            case 5:
-            case 6:
-                log.debug("Trying to connect a disconnected transport");
-                return false;
-            default:
-                final TransportException tex = new TransportException("Invalid state: " + st);
-                throw tex;
-            }
-
-            if (log.isDebugEnabled()) {
-                log.debug("Connecting " + this.name);
-            }
-
-            this.state = 1;
-            this.te = null;
-
-            final Thread t = new Thread(this, this.name);
-            t.setDaemon(true);
-            this.thread = t;
-
-            synchronized (this.thread) {
-                t.start();
-                t.wait(timeout); /* wait for doConnect */
-
-                st = this.state;
-                switch (st) {
-                case 1: /* doConnect never returned */
-                    this.state = 6;
-                    throw new ConnectionTimeoutException("Connection timeout");
-                case 2:
-                    if (this.te != null) { /* doConnect throw Exception */
-                        this.state = 4; /* error */
-                        throw this.te;
-                    }
-                    this.state = 3; /* Success! */
-                    return true;
-                case 3:
-                    return true;
-                default:
-                    return false;
-                }
-            }
-        } catch (final ConnectionTimeoutException e) {
-            cleanupThread(timeout);
-            // allow to retry the connection
-            this.state = 0;
-            throw e;
-        } catch (final InterruptedException ie) {
+        switch (this.state) {
+        case 0:
+            break;
+        case 3:
+            return true;
+        case 4:
             this.state = 6;
-            cleanupThread(timeout);
-            throw new TransportException(ie);
-        } catch (final TransportException e) {
-            cleanupThread(timeout);
-            throw e;
-        } finally {
-            /*
-             * This guarantees that we leave in a valid state
-             */
-            st = this.state;
-            if (st != 0 && st != 3 && st != 4 && st != 5 && st != 6) {
-                log.error("Invalid state: " + st);
-                this.state = 6;
-                cleanupThread(timeout);
-            }
+            throw new TransportException("Connection in error", this.te);
+        case 5:
+        case 6:
+            return false;
+        default:
+            throw new TransportException("Invalid state: " + this.state);
         }
-    }
 
-    /**
-     * Cleans up the transport thread.
-     *
-     * @param timeout the maximum time to wait for thread cleanup in milliseconds
-     * @throws TransportException if thread cleanup fails
-     */
-    private synchronized void cleanupThread(final long timeout) throws TransportException {
-        final Thread t = this.thread;
-        if (t != null && Thread.currentThread() != t) {
-            this.thread = null;
-            try {
-                log.debug("Interrupting transport thread");
-                t.interrupt();
-                log.debug("Joining transport thread");
-                t.join(timeout);
-                log.debug("Joined transport thread");
-            } catch (final InterruptedException e) {
-                throw new TransportException("Failed to join transport thread", e);
+        final Thread t = new Thread(this, this.name);
+        t.setDaemon(true);
+        this.thread = t;
+        this.te = null;
+        this.state = 1;
+        try {
+            this.connector.connect(t, timeout);
+            this.state = 3;
+            return true;
+        } catch (final TimeoutException e) {
+            this.state = 0;
+            throw new ConnectionTimeoutException("Connection timeout", e);
+        } catch (final InterruptedException e) {
+            this.state = 6;
+            Thread.currentThread().interrupt();
+            throw new TransportException(e);
+        } catch (final ExecutionException e) {
+            if (e.getCause() instanceof SocketTimeoutException) {
+                this.state = 0;
+                throw new ConnectionTimeoutException(e.getCause());
             }
-        } else if (t != null) {
-            this.thread = null;
+            this.te = new TransportException(e.getCause());
+            this.state = 4;
+            throw this.te;
+        } finally {
+            if (this.state != 3) {
+                this.thread = null;
+                if (this.state == 1) {
+                    this.state = 0;
+                }
+            }
         }
     }
 
@@ -762,50 +701,9 @@ public abstract class Transport implements Runnable, AutoCloseable {
 
     @Override
     public void run() {
-        final Thread run_thread = Thread.currentThread();
-        Exception ex0 = null;
-
-        try {
-            /*
-             * We cannot synchronize (run_thread) here or the caller's
-             * thread.wait( timeout ) cannot reaquire the lock and
-             * return which would render the timeout effectively useless.
-             */
-            if (this.state != 5 && this.state != 6) {
-                doConnect();
-            }
-        } catch (final Exception ex) {
-            ex0 = ex; // Defer to below where we're locked
-            return;
-        } finally {
-            synchronized (run_thread) {
-                if (run_thread != this.thread) {
-                    /*
-                     * Thread no longer the one setup for this transport --
-                     * doConnect returned too late, just ignore.
-                     */
-                    if (ex0 instanceof SocketTimeoutException) {
-                        log.debug("Timeout connecting", ex0);
-                    } else if (ex0 != null) {
-                        log.warn("Exception in transport thread", ex0); //$NON-NLS-1$
-                    }
-                    return;
-                }
-
-                if (ex0 instanceof SocketTimeoutException) {
-                    this.te = new ConnectionTimeoutException(ex0);
-                } else if (ex0 != null) {
-                    this.te = new TransportException(ex0);
-                }
-                this.state = 2; // run connected
-                run_thread.notify();
-            }
+        if (this.connector.run(this::doConnect)) {
+            loop();
         }
-
-        /*
-         * Proccess responses
-         */
-        loop();
     }
 
     @Override

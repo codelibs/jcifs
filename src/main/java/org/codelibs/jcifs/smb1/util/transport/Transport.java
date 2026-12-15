@@ -2,8 +2,12 @@ package org.codelibs.jcifs.smb1.util.transport;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.Socket;
 import java.util.HashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeoutException;
 
+import org.codelibs.jcifs.smb.internal.util.TransportConnector;
 import org.codelibs.jcifs.smb1.util.LogStream;
 
 /**
@@ -61,8 +65,10 @@ public abstract class Transport implements Runnable {
     int state = 0;
 
     String name = "Transport" + id++;
-    Thread thread;
+    volatile Thread thread;
     TransportException te;
+    private final TransportConnector connector = new TransportConnector();
+    private final Object readLock = new Object();
 
     /**
      * Map of pending requests to their corresponding responses.
@@ -150,11 +156,21 @@ public abstract class Transport implements Runnable {
     private void loop() {
         while (thread == Thread.currentThread()) {
             try {
-                final Request key = peekKey();
+                final Request key;
+                // A disconnect can replace the receiver while a read on the old socket is unwinding.
+                synchronized (this.readLock) {
+                    if (thread != Thread.currentThread()) {
+                        return;
+                    }
+                    key = peekKey();
+                }
                 if (key == null) {
                     throw new IOException("end of stream");
                 }
                 synchronized (this) {
+                    if (thread != Thread.currentThread()) {
+                        return;
+                    }
                     final Response response = (Response) response_map.get(key);
                     if (response == null) {
                         if (LogStream.level >= 4) {
@@ -178,10 +194,15 @@ public abstract class Transport implements Runnable {
                     ex.printStackTrace(log);
                 }
 
-                try {
-                    disconnect(hard);
-                } catch (final IOException ioe) {
-                    ioe.printStackTrace(log);
+                synchronized (this) {
+                    if (thread != Thread.currentThread()) {
+                        return;
+                    }
+                    try {
+                        disconnect(hard);
+                    } catch (final IOException ioe) {
+                        ioe.printStackTrace(log);
+                    }
                 }
             }
         }
@@ -199,6 +220,11 @@ public abstract class Transport implements Runnable {
      * @throws Exception if the connection fails
      */
     protected abstract void doConnect() throws Exception;
+
+    /** Creates a socket that will be closed if the caller abandons this connection attempt. */
+    protected final Socket createSocket() throws IOException {
+        return this.connector.newSocket();
+    }
 
     /* Tear down a connection. If the hard parameter is true, the diconnection
      * procedure should not initiate or wait for any outstanding requests on
@@ -220,57 +246,40 @@ public abstract class Transport implements Runnable {
      * @throws TransportException if the connection fails or times out
      */
     public synchronized void connect(final long timeout) throws TransportException {
-        try {
-            switch (state) {
-            case 0:
-                break;
-            case 3:
-                return; // already connected
-            case 4:
-                state = 0;
-                throw new TransportException("Connection in error", te);
-            default:
-                final TransportException te = new TransportException("Invalid state: " + state);
-                state = 0;
-                throw te;
-            }
-
-            state = 1;
-            te = null;
-            thread = new Thread(this, name);
-            thread.setDaemon(true);
-
-            synchronized (thread) {
-                thread.start();
-                thread.wait(timeout); /* wait for doConnect */
-
-                switch (state) {
-                case 1: /* doConnect never returned */
-                    state = 0;
-                    thread = null;
-                    throw new TransportException("Connection timeout");
-                case 2:
-                    if (te != null) { /* doConnect throw Exception */
-                        state = 4; /* error */
-                        thread = null;
-                        throw te;
-                    }
-                    state = 3; /* Success! */
-                }
-            }
-        } catch (final InterruptedException ie) {
+        switch (state) {
+        case 0:
+            break;
+        case 3:
+            return;
+        case 4:
             state = 0;
-            thread = null;
-            throw new TransportException(ie);
+            throw new TransportException("Connection in error", te);
+        default:
+            throw new TransportException("Invalid state: " + state);
+        }
+
+        thread = new Thread(this, name);
+        thread.setDaemon(true);
+        te = null;
+        state = 1;
+        try {
+            this.connector.connect(thread, timeout);
+            state = 3;
+        } catch (final TimeoutException e) {
+            throw new TransportException("Connection timeout", e);
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new TransportException(e);
+        } catch (final ExecutionException e) {
+            te = new TransportException(e.getCause());
+            state = 4;
+            throw te;
         } finally {
-            /* This guarantees that we leave in a valid state
-             */
-            if (state != 0 && state != 3 && state != 4) {
-                if (LogStream.level >= 1) {
-                    log.println("Invalid state: " + state);
-                }
-                state = 0;
+            if (state != 3) {
                 thread = null;
+                if (state == 1) {
+                    state = 0;
+                }
             }
         }
     }
@@ -318,40 +327,13 @@ public abstract class Transport implements Runnable {
 
     @Override
     public void run() {
-        final Thread run_thread = Thread.currentThread();
-        Exception ex0 = null;
-
-        try {
-            /* We cannot synchronize (run_thread) here or the caller's
-             * thread.wait( timeout ) cannot reaquire the lock and
-             * return which would render the timeout effectively useless.
-             */
-            doConnect();
-        } catch (final Exception ex) {
-            ex0 = ex; // Defer to below where we're locked
-            return;
-        } finally {
-            synchronized (run_thread) {
-                if (run_thread != thread) {
-                    /* Thread no longer the one setup for this transport --
-                     * doConnect returned too late, just ignore.
-                     */
-                    if ((ex0 != null) && (LogStream.level >= 2)) {
-                        ex0.printStackTrace(log);
-                    }
-                    return;
-                }
-                if (ex0 != null) {
-                    te = new TransportException(ex0);
-                }
-                state = 2; // run connected
-                run_thread.notify();
+        if (this.connector.run(() -> {
+            synchronized (this.readLock) {
+                doConnect();
             }
+        })) {
+            loop();
         }
-
-        /* Proccess responses
-         */
-        loop();
     }
 
     @Override
