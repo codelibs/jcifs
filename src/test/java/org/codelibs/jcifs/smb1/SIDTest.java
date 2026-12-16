@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -24,6 +25,7 @@ import org.codelibs.jcifs.smb1.dcerpc.DcerpcMessage;
 import org.codelibs.jcifs.smb1.dcerpc.msrpc.MsrpcGetMembersInAlias;
 import org.codelibs.jcifs.smb1.dcerpc.msrpc.SamrDomainHandle;
 import org.codelibs.jcifs.smb1.dcerpc.msrpc.lsarpc;
+import org.mockito.MockedStatic;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -256,7 +258,7 @@ class SIDTest {
     void groupMembersComeBackAsSids() throws Exception {
         final DcerpcHandle handle = samrHandle(0, new SID(DOMAIN + "-1029"), new SID(DOMAIN + "-1105"));
 
-        final SID[] members = SID.getGroupMemberSids0(handle, mock(SamrDomainHandle.class), new SID("S-1-5-32"), 544, 0);
+        final SID[] members = SID.getGroupMemberSids0("fileserver", handle, mock(SamrDomainHandle.class), new SID("S-1-5-32"), 544, 0);
 
         assertEquals(2, members.length);
         assertEquals(new SID(DOMAIN + "-1029"), members[0]);
@@ -270,14 +272,29 @@ class SIDTest {
     }
 
     @Test
+    @DisplayName("members remember the server the caller addressed, port included, not the bare host of the pipe")
+    void membersKeepThePortOfTheAddressedServer() throws Exception {
+        final DcerpcHandle handle = samrHandle(0, new SID(DOMAIN + "-1029"));
+
+        try (MockedStatic<DcerpcHandle> handles = mockStatic(DcerpcHandle.class)) {
+            handles.when(() -> DcerpcHandle.getHandle("ncacn_np:fileserver:1445[\\PIPE\\samr]", this.auth)).thenReturn(handle);
+
+            final SID[] members =
+                    resolved(DOMAIN + "-513", SID.SID_TYPE_DOM_GRP, "WNET", "Users").getGroupMemberSids("fileserver:1445", this.auth, 0);
+
+            assertEquals("fileserver:1445", members[0].origin_server);
+        }
+    }
+
+    @Test
     @DisplayName("members asked for with resolution carry their types, so a nested group can be expanded in turn")
     void resolvedMembersCarryTheirTypes() throws Exception {
         cache(resolved(DOMAIN + "-1029", SID.SID_TYPE_USER, "WNET", "alice"),
                 resolved(DOMAIN + "-1105", SID.SID_TYPE_DOM_GRP, "WNET", "Sales"));
         final DcerpcHandle handle = samrHandle(0, new SID(DOMAIN + "-1029"), new SID(DOMAIN + "-1105"));
 
-        final SID[] members =
-                SID.getGroupMemberSids0(handle, mock(SamrDomainHandle.class), new SID("S-1-5-32"), 544, SID.SID_FLAG_RESOLVE_SIDS);
+        final SID[] members = SID.getGroupMemberSids0("fileserver", handle, mock(SamrDomainHandle.class), new SID("S-1-5-32"), 544,
+                SID.SID_FLAG_RESOLVE_SIDS);
 
         assertEquals(SID.SID_TYPE_USER, members[0].getType());
         assertEquals("alice", members[0].getAccountName());
@@ -291,7 +308,7 @@ class SIDTest {
         final DcerpcHandle handle = samrHandle(NtStatus.NT_STATUS_ACCESS_DENIED);
 
         final SmbException e = assertThrows(SmbException.class,
-                () -> SID.getGroupMemberSids0(handle, mock(SamrDomainHandle.class), new SID("S-1-5-32"), 544, 0));
+                () -> SID.getGroupMemberSids0("fileserver", handle, mock(SamrDomainHandle.class), new SID("S-1-5-32"), 544, 0));
 
         assertEquals(NtStatus.NT_STATUS_ACCESS_DENIED, e.getNtStatus());
         verify(handle, times(3)).sendrecv(any(DcerpcMessage.class));
