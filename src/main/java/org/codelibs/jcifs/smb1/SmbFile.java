@@ -1277,6 +1277,19 @@ public class SmbFile extends URLConnection implements SmbConstants {
     }
 
     /**
+     * Returns the server to resolve the SIDs of this file on. Resolving opens a connection of its own, so a port
+     * of the URL other than the default one is part of it; a server named by a DFS referral is used as it is.
+     */
+    private String getServerForRpc() {
+        // Handler gives a URL without a port the default one.
+        final int port = url.getPort();
+        if (dfsReferral == null && port > 0 && port != DEFAULT_PORT) {
+            return getServer() + ":" + port;
+        }
+        return getServerWithDfs();
+    }
+
+    /**
      * Retrieve the hostname of the server for this SMB resource. If this
      * <code>SmbFile</code> references a workgroup, the name of the workgroup
      * is returned. If this <code>SmbFile</code> refers to the root of this
@@ -2893,7 +2906,7 @@ public class SmbFile extends URLConnection implements SmbConstants {
     }
 
     private void processAces(final ACE[] aces, final boolean resolveSids) throws IOException {
-        final String server = getServerWithDfs();
+        final String server = getServerForRpc();
         int ai;
 
         if (resolveSids) {
@@ -2994,7 +3007,7 @@ public class SmbFile extends URLConnection implements SmbConstants {
         final String server = getServerWithDfs();
 
         rpc = new MsrpcShareGetInfo(server, tree.share);
-        handle = DcerpcHandle.getHandle("ncacn_np:" + server + "[\\PIPE\\srvsvc]", auth);
+        handle = DcerpcHandle.getHandle("ncacn_np:" + getServerForRpc() + "[\\PIPE\\srvsvc]", auth);
 
         try {
             handle.sendrecv(rpc);
@@ -3061,7 +3074,7 @@ public class SmbFile extends URLConnection implements SmbConstants {
 
         close(f, 0L);
 
-        response.securityDescriptor.owner_user.resolve(getServerWithDfs(), auth);
+        response.securityDescriptor.owner_user.resolve(getServerForRpc(), auth);
         return response.securityDescriptor.owner_user;
     }
 
@@ -3084,7 +3097,7 @@ public class SmbFile extends URLConnection implements SmbConstants {
 
         close(f, 0L);
 
-        response.securityDescriptor.owner_group.resolve(getServerWithDfs(), auth);
+        response.securityDescriptor.owner_group.resolve(getServerForRpc(), auth);
         return response.securityDescriptor.owner_group;
     }
 

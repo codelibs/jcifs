@@ -698,8 +698,8 @@ public class SID extends rpc.sid_t {
         }
     }
 
-    static SID[] getGroupMemberSids0(final DcerpcHandle handle, final SamrDomainHandle domainHandle, final SID domsid, final int rid,
-            final int flags) throws IOException {
+    static SID[] getGroupMemberSids0(final String authorityServerName, final DcerpcHandle handle, final SamrDomainHandle domainHandle,
+            final SID domsid, final int rid, final int flags) throws IOException {
         SamrAliasHandle aliasHandle = null;
         final lsarpc.LsarSidArray sidarray = new lsarpc.LsarSidArray();
         MsrpcGetMembersInAlias rpc = null;
@@ -713,7 +713,8 @@ public class SID extends rpc.sid_t {
             }
             final SID[] sids = new SID[rpc.sids.num_sids];
 
-            final String origin_server = handle.getServer();
+            // The server the caller addressed, port included: handle.getServer() is the host alone.
+            final String origin_server = authorityServerName;
             final NtlmPasswordAuthentication origin_auth = (NtlmPasswordAuthentication) handle.getPrincipal();
 
             for (int i = 0; i < sids.length; i++) {
@@ -757,7 +758,7 @@ public class SID extends rpc.sid_t {
                 handle = DcerpcHandle.getHandle("ncacn_np:" + authorityServerName + "[\\PIPE\\samr]", auth);
                 policyHandle = new SamrPolicyHandle(handle, authorityServerName, 0x00000030);
                 domainHandle = new SamrDomainHandle(handle, policyHandle, 0x00000200, domsid);
-                return SID.getGroupMemberSids0(handle, domainHandle, domsid, getRid(), flags);
+                return SID.getGroupMemberSids0(authorityServerName, handle, domainHandle, domsid, getRid(), flags);
             } finally {
                 if (handle != null) {
                     if (policyHandle != null) {
@@ -819,7 +820,7 @@ public class SID extends rpc.sid_t {
                 for (int ei = 0; ei < rpc.sam.count; ei++) {
                     final samr.SamrSamEntry entry = rpc.sam.entries[ei];
 
-                    final SID[] mems = SID.getGroupMemberSids0(handle, domainHandle, domsid, entry.idx, flags);
+                    final SID[] mems = SID.getGroupMemberSids0(authorityServerName, handle, domainHandle, domsid, entry.idx, flags);
                     final SID groupSid = new SID(domsid, entry.idx);
                     groupSid.type = SID_TYPE_ALIAS;
                     groupSid.domainName = domsid.getDomainName();
