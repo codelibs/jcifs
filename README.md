@@ -66,14 +66,14 @@ directory leasing, compression, RDMA and the witness protocol are not implemente
 <dependency>
     <groupId>org.codelibs</groupId>
     <artifactId>jcifs</artifactId>
-    <version>3.0.4</version>
+    <version>3.0.6</version>
 </dependency>
 ```
 
 ### Gradle
 
 ```groovy
-implementation 'org.codelibs:jcifs:3.0.4'
+implementation 'org.codelibs:jcifs:3.0.6'
 ```
 
 Released versions are listed on
@@ -87,6 +87,7 @@ Released versions are listed on
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.context.SingletonContext;
 import org.codelibs.jcifs.smb.impl.SmbFile;
+import java.util.Date;
 
 // Default context, configured from system properties
 CIFSContext context = SingletonContext.getInstance();
