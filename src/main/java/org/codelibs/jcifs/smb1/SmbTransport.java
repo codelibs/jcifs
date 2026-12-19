@@ -370,6 +370,15 @@ public class SmbTransport extends Transport implements SmbConstants {
         }
     }
 
+    // The other SMB port to try when the given one cannot be connected to. Any other port was chosen by the caller: a
+    // server on the default port of the host is not the one that was asked for, so there is no alternative (-1).
+    static int getAlternatePort(final int port) {
+        if (port == 0 || port == DEFAULT_PORT) {
+            return 139;
+        }
+        return port == 139 ? DEFAULT_PORT : -1;
+    }
+
     private void connectAndNegotiate() throws IOException {
         /*
          * Negotiate Protocol Request / Response
@@ -379,10 +388,13 @@ public class SmbTransport extends Transport implements SmbConstants {
         try {
             negotiate(port, resp);
         } catch (final ConnectException | NoRouteToHostException nr) {
+            final int altPort = getAlternatePort(port);
+            if (altPort < 0) {
+                throw nr;
+            }
             closeFailedSocket(nr);
             // Try an alternate port if there was an issue communicating to the server
             // Only set the alternate port to the port property if it was successful
-            final int altPort = port == 0 || port == DEFAULT_PORT ? 139 : DEFAULT_PORT;
             negotiate(altPort, resp);
             port = altPort;
         }
