@@ -1566,9 +1566,10 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
             }
         } catch (final Exception e) {
             log.warn("Failure decoding message, disconnecting transport", e);
-            response.exception(e);
-            synchronized (response) {
-                response.notifyAll();
+            // The whole chain, so that a caller already past the first response does not wait for one that will
+            // never be read.
+            for (CommonServerMessageBlockResponse cur = (CommonServerMessageBlockResponse) resp; cur != null; cur = cur.getNextResponse()) {
+                cur.exception(e);
             }
             throw e;
         } finally {
@@ -1962,6 +1963,14 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
      * @throws SmbException
      */
     boolean checkStatus2(final ServerMessageBlock2 req, final Response resp) throws SmbException {
+        // Nothing in a reply that did not verify is to be acted on, its status included
+        if (resp.isVerifyFailed()) {
+            throw new SMBSignatureValidationException("Signature verification failed.");
+        }
+        // A failure marks the whole chain received, including the responses that were never decoded
+        if (resp.getException() != null) {
+            throw new SmbException("Failed to read the reply", resp.getException());
+        }
         boolean cont = false;
         switch (resp.getErrorCode()) {
         case NtStatus.NT_STATUS_SUCCESS:
@@ -2017,9 +2026,6 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 log.debug("Error code: 0x" + Hexdump.toHexString(resp.getErrorCode(), 8) + " for " + req.getClass().getSimpleName());
             }
             throw new SmbException(resp.getErrorCode(), null);
-        }
-        if (resp.isVerifyFailed()) {
-            throw new SMBSignatureValidationException("Signature verification failed.");
         }
         return cont;
     }
@@ -2122,6 +2128,9 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
         } catch (final SmbException se) {
             throw se;
         } catch (final IOException ioe) {
+            if (this.smb2) {
+                checkSignaturesVerified(request, ioe);
+            }
             throw new SmbException(ioe.getMessage(), ioe);
         }
 
@@ -2134,12 +2143,38 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
     }
 
     /**
+     * Reports a reply whose signature did not verify as that, not as the transport failure it also caused. A
+     * transport failure makes the tree send the request again, and the server may already have carried it out.
+     */
+    private static void checkSignaturesVerified(final CommonServerMessageBlockRequest request, final IOException failure)
+            throws SMBSignatureValidationException {
+        if (isAnyVerifyFailed(request)) {
+            // The cause must not be the TransportException, which is what marks a failure as worth retrying
+            final Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+            throw new SMBSignatureValidationException("Signature verification failed for a reply from the server", cause);
+        }
+    }
+
+    private static boolean isAnyVerifyFailed(final CommonServerMessageBlockRequest request) {
+        for (CommonServerMessageBlockResponse cur = request.getResponse(); cur != null; cur = cur.getNextResponse()) {
+            if (cur.isVerifyFailed()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * @param request
      * @param response
      * @throws SmbException
      */
     private <T extends CommonServerMessageBlockResponse> boolean checkStatus(final CommonServerMessageBlockRequest request,
             final T response) throws SmbException {
+        // A failure marks the whole chain, so the response that did not verify need not be the first to look failed
+        if (this.smb2 && isAnyVerifyFailed(request)) {
+            throw new SMBSignatureValidationException("Signature verification failed for a reply from the server");
+        }
         CommonServerMessageBlockRequest cur = request;
         while (cur != null) {
             if (this.smb2) {

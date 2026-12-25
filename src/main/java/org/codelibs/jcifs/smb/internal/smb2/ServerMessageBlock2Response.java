@@ -17,6 +17,8 @@
  */
 package org.codelibs.jcifs.smb.internal.smb2;
 
+import java.util.Arrays;
+
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.impl.NtStatus;
 import org.codelibs.jcifs.smb.internal.CommonServerMessageBlockRequest;
@@ -33,6 +35,11 @@ import org.codelibs.jcifs.smb.internal.SMBProtocolDecodingException;
  */
 public abstract class ServerMessageBlock2Response extends ServerMessageBlock2 implements CommonServerMessageBlockResponse {
 
+    private static final int STATUS_USER_SESSION_DELETED = 0xC0000203;
+    private static final int STATUS_FILE_CLOSED = 0xC0000128;
+    private static final int SIGNATURE_OFFSET = 48;
+
+    private byte[] requestSignature;
     private boolean received;
     private boolean error;
     private Long expiration;
@@ -121,13 +128,50 @@ public abstract class ServerMessageBlock2Response extends ServerMessageBlock2 im
     }
 
     /**
+     * An interim reply only announces that the request will be answered later (MS-SMB2 3.2.5.1.5).
+     */
+    private boolean isInterim() {
+        return isAsync() && getStatus() == NtStatus.NT_STATUS_PENDING;
+    }
+
+    /**
+     * Records the signature of the request this answers, which some error replies send back instead of their own.
+     */
+    void setRequestSignature(final byte[] requestSignature) {
+        this.requestSignature = requestSignature;
+    }
+
+    /**
+     * Whether the server is not expected to have signed this reply. None of the cases accepted here lets a request
+     * succeed. Samba's client accepts the same error statuses.
+     */
+    private boolean isSignatureNotExpected(final byte[] buffer, final int start) {
+        if (isInterim()) {
+            // MS-SMB2 3.2.5.1.3
+            return true;
+        }
+        return switch (getStatus()) {
+        // The session is gone, so there is no key to sign with. Samba answers with the signed flag set and a
+        // signature that does not verify.
+        case STATUS_USER_SESSION_DELETED -> true;
+        // A server may report these before it gets as far as signing, leaving the signature field empty or as the
+        // request had it. Only where the reply is decoded as an error: for some IOCTLs INVALID_PARAMETER carries data.
+        case NtStatus.NT_STATUS_NETWORK_NAME_DELETED, STATUS_FILE_CLOSED, NtStatus.NT_STATUS_INVALID_PARAMETER -> {
+            final byte[] signature = Arrays.copyOfRange(buffer, start + SIGNATURE_OFFSET, start + SIGNATURE_OFFSET + 16);
+            yield isErrorResponseStatus() && (Arrays.equals(signature, new byte[16]) || Arrays.equals(signature, this.requestSignature));
+        }
+        default -> false;
+        };
+    }
+
+    /**
      * {@inheritDoc}
      *
      * @see org.codelibs.jcifs.smb.util.transport.Response#received()
      */
     @Override
     public final void received() {
-        if (isAsync() && getStatus() == NtStatus.NT_STATUS_PENDING) {
+        if (isInterim()) {
             synchronized (this) {
                 notifyAll();
             }
@@ -320,7 +364,8 @@ public abstract class ServerMessageBlock2Response extends ServerMessageBlock2 im
         // with SMB3's negotiation validation it's no longer possible to ignore this (on the validation response)
         // make sure that validation is performed in any case
         final Smb2SigningDigest dgst = getDigest();
-        if (dgst != null && !isAsync() && (getConfig().isRequireSecureNegotiate() || getErrorCode() == NtStatus.NT_STATUS_SUCCESS)) {
+        if (dgst != null && !isSignatureNotExpected(buffer, i)
+                && (getConfig().isRequireSecureNegotiate() || getErrorCode() == NtStatus.NT_STATUS_SUCCESS)) {
             // TODO: SMB2 - do we need to check the MIDs?
             // We only read what we were waiting for, so first guess would be no.
             final boolean verify = dgst.verify(buffer, i, size, 0, this);
