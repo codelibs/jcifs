@@ -10,6 +10,9 @@ on:
   # same checks as one aimed straight at main.
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   build:
 

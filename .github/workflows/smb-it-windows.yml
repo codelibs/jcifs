@@ -22,6 +22,9 @@ on:
     - cron: '0 17 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   windows-smb:
 
