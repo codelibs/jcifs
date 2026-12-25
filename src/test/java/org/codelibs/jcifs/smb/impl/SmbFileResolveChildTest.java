@@ -109,4 +109,15 @@ class SmbFileResolveChildTest {
             assertEquals("smb://host/testshare/nested/a.txt", child.getURL().toString());
         }
     }
+
+    @Test
+    @DisplayName("a child name containing a colon is not taken for a URL scheme (issue #133)")
+    void testChildNameWithColon() throws Exception {
+        try (SmbFile dir = new SmbFile("smb://host/testshare/dir/", context());
+                SmbFile resolved = new SmbFile(dir, "a:b.jpg");
+                SmbFile listed = new SmbFile(dir, "url:c", true, SmbConstants.TYPE_FILESYSTEM, 0, 0L, 0L, 0L, 0L, 0L)) {
+            assertEquals("smb://host/testshare/dir/a:b.jpg", resolved.getURL().toString());
+            assertEquals("smb://host/testshare/dir/url:c", listed.getURL().toString());
+        }
+    }
 }
