@@ -34,6 +34,8 @@ import org.codelibs.jcifs.smb.Address;
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.Credentials;
+import org.codelibs.jcifs.smb.internal.CommonServerMessageBlockRequest;
+import org.codelibs.jcifs.smb.internal.CommonServerMessageBlockResponse;
 import org.codelibs.jcifs.smb.internal.SMBProtocolDecodingException;
 import org.codelibs.jcifs.smb.internal.SmbNegotiationResponse;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2Constants;
@@ -256,6 +258,30 @@ class SmbTransportSignedReplyTest {
         response.exception(new SMBProtocolDecodingException("an earlier message of the chain was bad"));
 
         assertThrows(SmbException.class, () -> check(response));
+    }
+
+    /** The head of a compound chain verified and a later message did not: every member is marked with the failure. */
+    @Test
+    @DisplayName("a verification failure later in a chain is reported before the undecoded state of the head")
+    void verificationFailureInChainTakesPriority() throws Exception {
+        final Smb2EchoRequest request = new Smb2EchoRequest(this.configuration);
+        request.chain(new Smb2EchoRequest(this.configuration));
+        final Smb2EchoResponse head = request.initResponse(this.cifsContext);
+        final Smb2EchoResponse second = (Smb2EchoResponse) head.getNextResponse();
+        second.setDigest(this.clientDigest);
+        second.setReadSize(reply(STATUS_SUCCESS).length);
+        assertThrows(SMBProtocolDecodingException.class, () -> second.decode(reply(STATUS_SUCCESS), 0));
+        final Exception failure = new SMBProtocolDecodingException("Signature verification failed");
+        head.exception(failure);
+        second.exception(failure);
+
+        final Method checkStatus = SmbTransportImpl.class.getDeclaredMethod("checkStatus", CommonServerMessageBlockRequest.class,
+                CommonServerMessageBlockResponse.class);
+        checkStatus.setAccessible(true);
+        final InvocationTargetException e =
+                assertThrows(InvocationTargetException.class, () -> checkStatus.invoke(this.transport, request, head));
+
+        assertEquals(SMBSignatureValidationException.class, e.getCause().getClass());
     }
 
     private void check(final Smb2EchoResponse response) throws SmbException {

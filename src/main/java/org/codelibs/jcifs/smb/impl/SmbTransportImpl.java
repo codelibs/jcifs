@@ -2148,13 +2148,20 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
      */
     private static void checkSignaturesVerified(final CommonServerMessageBlockRequest request, final IOException failure)
             throws SMBSignatureValidationException {
+        if (isAnyVerifyFailed(request)) {
+            // The cause must not be the TransportException, which is what marks a failure as worth retrying
+            final Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+            throw new SMBSignatureValidationException("Signature verification failed for a reply from the server", cause);
+        }
+    }
+
+    private static boolean isAnyVerifyFailed(final CommonServerMessageBlockRequest request) {
         for (CommonServerMessageBlockResponse cur = request.getResponse(); cur != null; cur = cur.getNextResponse()) {
             if (cur.isVerifyFailed()) {
-                // The cause must not be the TransportException, which is what marks a failure as worth retrying
-                final Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
-                throw new SMBSignatureValidationException("Signature verification failed for a reply from the server", cause);
+                return true;
             }
         }
+        return false;
     }
 
     /**
@@ -2164,6 +2171,10 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
      */
     private <T extends CommonServerMessageBlockResponse> boolean checkStatus(final CommonServerMessageBlockRequest request,
             final T response) throws SmbException {
+        // A failure marks the whole chain, so the response that did not verify need not be the first to look failed
+        if (this.smb2 && isAnyVerifyFailed(request)) {
+            throw new SMBSignatureValidationException("Signature verification failed for a reply from the server");
+        }
         CommonServerMessageBlockRequest cur = request;
         while (cur != null) {
             if (this.smb2) {
