@@ -121,13 +121,20 @@ public abstract class ServerMessageBlock2Response extends ServerMessageBlock2 im
     }
 
     /**
+     * An interim reply only announces that the request will be answered later (MS-SMB2 3.2.5.1.5).
+     */
+    private boolean isInterim() {
+        return isAsync() && getStatus() == NtStatus.NT_STATUS_PENDING;
+    }
+
+    /**
      * {@inheritDoc}
      *
      * @see org.codelibs.jcifs.smb.util.transport.Response#received()
      */
     @Override
     public final void received() {
-        if (isAsync() && getStatus() == NtStatus.NT_STATUS_PENDING) {
+        if (isInterim()) {
             synchronized (this) {
                 notifyAll();
             }
@@ -319,8 +326,9 @@ public abstract class ServerMessageBlock2Response extends ServerMessageBlock2 im
 
         // with SMB3's negotiation validation it's no longer possible to ignore this (on the validation response)
         // make sure that validation is performed in any case
+        // Interim replies are not signed (MS-SMB2 3.3.4.2); the final reply to the same request is.
         final Smb2SigningDigest dgst = getDigest();
-        if (dgst != null && !isAsync() && (getConfig().isRequireSecureNegotiate() || getErrorCode() == NtStatus.NT_STATUS_SUCCESS)) {
+        if (dgst != null && !isInterim() && (getConfig().isRequireSecureNegotiate() || getErrorCode() == NtStatus.NT_STATUS_SUCCESS)) {
             // TODO: SMB2 - do we need to check the MIDs?
             // We only read what we were waiting for, so first guess would be no.
             final boolean verify = dgst.verify(buffer, i, size, 0, this);

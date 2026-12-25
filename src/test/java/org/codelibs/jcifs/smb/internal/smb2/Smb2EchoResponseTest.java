@@ -325,11 +325,12 @@ class Smb2EchoResponseTest {
         }
 
         @Test
-        @DisplayName("Should skip verification for async responses")
+        @DisplayName("Should skip verification for an interim async response")
         void testVerifySignatureAsync() throws Exception {
             byte[] buffer = new byte[1024];
             echoResponse.setDigest(mockDigest);
             setAsync(echoResponse, true);
+            setStatus(echoResponse, NtStatus.NT_STATUS_PENDING);
 
             boolean result = echoResponse.verifySignature(buffer, 0, 100);
 

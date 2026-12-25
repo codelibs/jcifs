@@ -16,6 +16,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.security.GeneralSecurityException;
+import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -24,6 +26,9 @@ import org.codelibs.jcifs.smb.impl.NtStatus;
 import org.codelibs.jcifs.smb.internal.CommonServerMessageBlockRequest;
 import org.codelibs.jcifs.smb.internal.CommonServerMessageBlockResponse;
 import org.codelibs.jcifs.smb.internal.SMBProtocolDecodingException;
+import org.codelibs.jcifs.smb.internal.smb2.notify.Smb2ChangeNotifyRequest;
+import org.codelibs.jcifs.smb.internal.smb2.notify.Smb2ChangeNotifyResponse;
+import org.codelibs.jcifs.smb.internal.util.SMBUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -34,6 +39,8 @@ import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
 class ServerMessageBlock2ResponseTest {
+
+    private static final int STATUS_CANCELLED = 0xC0000120;
 
     @Mock
     private Configuration mockConfig;
@@ -393,16 +400,35 @@ class ServerMessageBlock2ResponseTest {
         }
 
         @Test
-        @DisplayName("Should skip verification for async responses")
-        void testVerifySignatureAsyncSkip() {
+        @DisplayName("Should skip verification for an interim async response")
+        void testVerifySignatureInterimSkip() {
             byte[] buffer = new byte[100];
             response.setDigest(mockDigest);
             response.setAsync(true);
+            response.setStatusForTest(NtStatus.NT_STATUS_PENDING);
+            when(mockConfig.isRequireSecureNegotiate()).thenReturn(true);
 
             boolean result = response.verifySignature(buffer, 0, 100);
 
             assertTrue(result);
             verify(mockDigest, never()).verify(any(), anyInt(), anyInt(), anyInt(), any());
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = { NtStatus.NT_STATUS_SUCCESS, STATUS_CANCELLED })
+        @DisplayName("Should verify signature of a final async response")
+        void testVerifySignatureAsyncFinal(int status) {
+            byte[] buffer = new byte[100];
+            response.setDigest(mockDigest);
+            response.setAsync(true);
+            response.setStatusForTest(status);
+            when(mockConfig.isRequireSecureNegotiate()).thenReturn(true);
+            when(mockDigest.verify(buffer, 0, 100, 0, response)).thenReturn(true);
+
+            boolean result = response.verifySignature(buffer, 0, 100);
+
+            assertFalse(result);
+            assertTrue(response.isVerifyFailed());
         }
 
         @Test
@@ -428,6 +454,103 @@ class ServerMessageBlock2ResponseTest {
 
             assertTrue(result);
             verify(mockDigest).verify(buffer, 0, 100, 0, response);
+        }
+    }
+
+    @Nested
+    @DisplayName("Signed Reply Decoding Tests")
+    class SignedReplyDecodingTests {
+
+        private Smb2SigningDigest digest;
+        private Smb2ChangeNotifyResponse notify;
+
+        @BeforeEach
+        void setUpDigest() throws GeneralSecurityException {
+            when(mockConfig.isRequireSecureNegotiate()).thenReturn(true);
+            digest = new Smb2SigningDigest(new byte[16], Smb2Constants.SMB2_DIALECT_0210, null);
+            notify = new Smb2ChangeNotifyResponse(mockConfig);
+            notify.setDigest(digest);
+        }
+
+        // header plus an empty SMB2 ERROR response body
+        private byte[] asyncReply(int status) {
+            byte[] message = new byte[Smb2Constants.SMB2_HEADER_LENGTH + 8];
+            System.arraycopy(SMBUtil.SMB2_HEADER, 0, message, 0, SMBUtil.SMB2_HEADER.length);
+            SMBUtil.writeInt4(status, message, 8);
+            SMBUtil.writeInt2(ServerMessageBlock2.SMB2_CHANGE_NOTIFY, message, 12);
+            SMBUtil.writeInt4(ServerMessageBlock2.SMB2_FLAGS_SERVER_TO_REDIR | ServerMessageBlock2.SMB2_FLAGS_ASYNC_COMMAND, message, 16);
+            SMBUtil.writeInt8(5, message, 24);
+            SMBUtil.writeInt8(7, message, 32);
+            SMBUtil.writeInt2(9, message, Smb2Constants.SMB2_HEADER_LENGTH);
+            return message;
+        }
+
+        @Test
+        @DisplayName("Should verify the reply to a signed request after the response was reset for sending")
+        void testDigestAvailableAfterSigningRequest() {
+            Smb2ChangeNotifyRequest request = new Smb2ChangeNotifyRequest(mockConfig, new byte[16]);
+            request.setDigest(digest);
+            request.setResponse(notify);
+            notify.reset();
+
+            request.encode(new byte[1024], 0);
+
+            assertSame(digest, notify.getDigest());
+        }
+
+        @Test
+        @DisplayName("Should verify over the whole received message, including bytes after the decoded structure")
+        void testSignatureCoversWholeMessage() throws SMBProtocolDecodingException {
+            byte[] message = Arrays.copyOf(asyncReply(STATUS_CANCELLED), Smb2Constants.SMB2_HEADER_LENGTH + 9);
+            digest.sign(message, 0, message.length, null, null);
+            byte[] receiveBuffer = Arrays.copyOf(message, 1024);
+            notify.setReadSize(message.length);
+
+            assertEquals(message.length, notify.decode(receiveBuffer, 0));
+            assertFalse(notify.isVerifyFailed());
+        }
+
+        @Test
+        @DisplayName("Should accept a signed final async reply")
+        void testSignedFinalReply() throws SMBProtocolDecodingException {
+            byte[] message = asyncReply(STATUS_CANCELLED);
+            digest.sign(message, 0, message.length, null, null);
+
+            notify.decode(message, 0);
+
+            assertTrue(notify.isReceived());
+            assertFalse(notify.isVerifyFailed());
+        }
+
+        @Test
+        @DisplayName("Should reject an unsigned final async reply")
+        void testUnsignedFinalReply() {
+            byte[] message = asyncReply(STATUS_CANCELLED);
+
+            assertThrows(SMBProtocolDecodingException.class, () -> notify.decode(message, 0));
+            assertFalse(notify.isReceived());
+        }
+
+        @Test
+        @DisplayName("Should reject a final async reply with a wrong signature")
+        void testBadlySignedFinalReply() {
+            byte[] message = asyncReply(STATUS_CANCELLED);
+            digest.sign(message, 0, message.length, null, null);
+            message[48] ^= 1;
+
+            assertThrows(SMBProtocolDecodingException.class, () -> notify.decode(message, 0));
+            assertFalse(notify.isReceived());
+        }
+
+        @Test
+        @DisplayName("Should accept an unsigned interim reply without completing the request")
+        void testUnsignedInterimReply() throws SMBProtocolDecodingException {
+            byte[] message = asyncReply(NtStatus.NT_STATUS_PENDING);
+
+            notify.decode(message, 0);
+
+            assertFalse(notify.isReceived());
+            assertFalse(notify.isVerifyFailed());
         }
     }
 

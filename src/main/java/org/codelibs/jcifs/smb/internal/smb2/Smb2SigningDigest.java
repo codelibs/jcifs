@@ -262,6 +262,12 @@ public class Smb2SigningDigest implements SMBSigningDigest {
 
         final byte[] sig = mac.doFinal();
         System.arraycopy(sig, 0, data, offset + SIGNATURE_OFFSET, SIGNATURE_LENGTH);
+
+        // The reply to a signed request is verified with the same digest. It has to be handed over here: the
+        // response is reset between being created and the request being encoded.
+        if (response != null) {
+            response.setDigest(this);
+        }
     }
 
     /**
