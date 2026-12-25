@@ -1967,6 +1967,10 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
         if (resp.isVerifyFailed()) {
             throw new SMBSignatureValidationException("Signature verification failed.");
         }
+        // A failure marks the whole chain received, including the responses that were never decoded
+        if (resp.getException() != null) {
+            throw new SmbException("Failed to read the reply", resp.getException());
+        }
         boolean cont = false;
         switch (resp.getErrorCode()) {
         case NtStatus.NT_STATUS_SUCCESS:

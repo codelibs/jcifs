@@ -80,9 +80,6 @@ public class Smb2SigningDigest implements SMBSigningDigest {
      */
     private final byte[] gmacKey;
 
-    /** Whether a reply without a signature is refused. */
-    private boolean signatureRequired = true;
-
     /**
      * Constructs a SMB2 signing digest with the specified session key and dialect
      *
@@ -278,16 +275,6 @@ public class Smb2SigningDigest implements SMBSigningDigest {
     }
 
     /**
-     * Sets whether a reply without a signature is refused. A signature that is present is verified either way.
-     *
-     * @param signatureRequired
-     *            false if neither side requires signing
-     */
-    public void setSignatureRequired(final boolean signatureRequired) {
-        this.signatureRequired = signatureRequired;
-    }
-
-    /**
      *
      * {@inheritDoc}
      *
@@ -298,10 +285,6 @@ public class Smb2SigningDigest implements SMBSigningDigest {
             final CommonServerMessageBlock msg) {
         final int flags = SMBUtil.readInt4(data, offset + FLAGS_OFFSET);
         if ((flags & ServerMessageBlock2.SMB2_FLAGS_SIGNED) == 0) {
-            if (!this.signatureRequired) {
-                // MS-SMB2 3.2.5.1.3 only holds the server to signing where the session requires it
-                return false;
-            }
             log.error("The server did not sign a message we expected to be signed");
             return true;
         }

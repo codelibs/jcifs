@@ -36,7 +36,6 @@ import org.codelibs.jcifs.smb.internal.SMBProtocolDecodingException;
 public abstract class ServerMessageBlock2Response extends ServerMessageBlock2 implements CommonServerMessageBlockResponse {
 
     private static final int STATUS_USER_SESSION_DELETED = 0xC0000203;
-    private static final int STATUS_NETWORK_SESSION_EXPIRED = 0xC000035C;
     private static final int STATUS_FILE_CLOSED = 0xC0000128;
     private static final int SIGNATURE_OFFSET = 48;
 
@@ -143,28 +142,25 @@ public abstract class ServerMessageBlock2Response extends ServerMessageBlock2 im
     }
 
     /**
-     * Whether the server is not expected to have signed this reply. None of the statuses accepted here lets a
-     * request succeed.
+     * Whether the server is not expected to have signed this reply. None of the cases accepted here lets a request
+     * succeed. Samba's client accepts the same error statuses.
      */
     private boolean isSignatureNotExpected(final byte[] buffer, final int start) {
         if (isInterim()) {
             // MS-SMB2 3.2.5.1.3
             return true;
         }
-        final int status = getStatus();
-        return switch (status) {
-        // The session is gone or unusable, so there may be no key to sign with. Samba answers USER_SESSION_DELETED
-        // with the signed flag set and a signature that does not verify. Both start re-authentication.
-        case STATUS_USER_SESSION_DELETED, STATUS_NETWORK_SESSION_EXPIRED -> true;
+        return switch (getStatus()) {
+        // The session is gone, so there is no key to sign with. Samba answers with the signed flag set and a
+        // signature that does not verify.
+        case STATUS_USER_SESSION_DELETED -> true;
         // A server may report these before it gets as far as signing, leaving the signature field empty or as the
-        // request had it. Samba's client accepts the same.
+        // request had it. Only where the reply is decoded as an error: for some IOCTLs INVALID_PARAMETER carries data.
         case NtStatus.NT_STATUS_NETWORK_NAME_DELETED, STATUS_FILE_CLOSED, NtStatus.NT_STATUS_INVALID_PARAMETER -> {
             final byte[] signature = Arrays.copyOfRange(buffer, start + SIGNATURE_OFFSET, start + SIGNATURE_OFFSET + 16);
-            yield Arrays.equals(signature, new byte[16]) || Arrays.equals(signature, this.requestSignature);
+            yield isErrorResponseStatus() && (Arrays.equals(signature, new byte[16]) || Arrays.equals(signature, this.requestSignature));
         }
-        // A failed re-authentication has to reach the caller as such.
-        default -> getCommand() == SMB2_SESSION_SETUP && status != NtStatus.NT_STATUS_SUCCESS
-                && status != NtStatus.NT_STATUS_MORE_PROCESSING_REQUIRED;
+        default -> false;
         };
     }
 

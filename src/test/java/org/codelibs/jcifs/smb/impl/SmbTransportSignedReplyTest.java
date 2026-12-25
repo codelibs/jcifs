@@ -16,6 +16,7 @@
 package org.codelibs.jcifs.smb.impl;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -39,6 +40,8 @@ import org.codelibs.jcifs.smb.internal.smb2.Smb2Constants;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2EchoRequest;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2EchoResponse;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2SigningDigest;
+import org.codelibs.jcifs.smb.internal.smb2.ioctl.Smb2IoctlRequest;
+import org.codelibs.jcifs.smb.internal.smb2.ioctl.Smb2IoctlResponse;
 import org.codelibs.jcifs.smb.util.transport.Request;
 import org.codelibs.jcifs.smb.util.transport.Response;
 import org.codelibs.jcifs.smb.util.transport.Transport;
@@ -64,6 +67,7 @@ class SmbTransportSignedReplyTest {
 
     private static final int STATUS_SUCCESS = 0;
     private static final int STATUS_ACCESS_DENIED = 0xC0000022;
+    private static final int STATUS_USER_SESSION_DELETED = 0xC0000203;
 
     @Mock
     private CIFSContext cifsContext;
@@ -191,56 +195,112 @@ class SmbTransportSignedReplyTest {
         assertRefused(response, message);
     }
 
-    /**
-     * STATUS_USER_SESSION_DELETED and STATUS_NETWORK_SESSION_EXPIRED start re-authentication. Samba answers the
-     * former with the signed flag set and a signature that does not verify.
-     */
-    @ParameterizedTest
-    @ValueSource(ints = { 0xC0000203, 0xC000035C })
-    @DisplayName("a session loss status is accepted whether unsigned or carrying a signature that does not verify")
-    void sessionLossStatusIsAccepted(final int status) throws Exception {
-        final Smb2EchoResponse unsigned = send();
-        assertDoesNotThrow(() -> receive(unsigned, reply(status)));
-
-        final Smb2EchoResponse junk = send();
+    /** A reply that carries the SIGNED flag and a signature that neither verifies nor echoes the request's. */
+    private byte[] badlySigned(final int status) {
         final byte[] message = reply(status);
         message[16] |= 0x08; // SIGNED
         System.arraycopy(this.sentSignature, 0, message, 48, 16);
-        assertDoesNotThrow(() -> receive(junk, message));
+        message[48] ^= 1;
+        return message;
     }
 
-    /** Errors a server may report before it gets as far as signing, echoing the request's header. */
+    @Test
+    @DisplayName("USER_SESSION_DELETED is accepted unsigned, and can only produce that error")
+    void unsignedSessionDeletedIsAccepted() throws Exception {
+        final Smb2EchoResponse response = send();
+
+        assertDoesNotThrow(() -> receive(response, reply(STATUS_USER_SESSION_DELETED)));
+        assertOnlyFailsAsSessionDeleted(response);
+    }
+
+    @Test
+    @DisplayName("USER_SESSION_DELETED is accepted with a signature that does not verify, and can only produce that error")
+    void badlySignedSessionDeletedIsAccepted() throws Exception {
+        final Smb2EchoResponse response = send();
+
+        assertDoesNotThrow(() -> receive(response, badlySigned(STATUS_USER_SESSION_DELETED)));
+        assertOnlyFailsAsSessionDeleted(response);
+    }
+
+    private void assertOnlyFailsAsSessionDeleted(final Smb2EchoResponse response) {
+        final SmbException e = assertThrows(SmbException.class, () -> check(response));
+        assertEquals(STATUS_USER_SESSION_DELETED, e.getNtStatus());
+    }
+
+    /** Session expiry, the errors Samba's client also tolerates, and ordinary errors. */
+    @ParameterizedTest
+    @ValueSource(ints = { 0, 0xC000035C, 0xC00000C9, 0xC0000128, 0xC000000D, STATUS_ACCESS_DENIED })
+    @DisplayName("the same reply with any other status is refused")
+    void otherStatusWithBadSignatureIsRefused(final int status) throws Exception {
+        final Smb2EchoResponse response = send();
+        final byte[] message = badlySigned(status);
+
+        assertRefused(response, message);
+    }
+
+    /** A referral or a symbolic link target would otherwise be followed. */
+    @ParameterizedTest
+    @ValueSource(ints = { 0xC0000257, 0x8000002D, STATUS_USER_SESSION_DELETED - 1 })
+    @DisplayName("the status of a reply that did not verify is not acted on")
+    void statusOfRefusedReplyIsNotActedOn(final int status) throws Exception {
+        final Smb2EchoResponse response = send();
+        assertRefused(response, reply(status));
+
+        assertThrows(SMBSignatureValidationException.class, () -> check(response));
+    }
+
+    @Test
+    @DisplayName("a response that was marked failed without being decoded does not read as success")
+    void undecodedResponseIsNotSuccess() throws Exception {
+        final Smb2EchoResponse response = send();
+        response.exception(new SMBProtocolDecodingException("an earlier message of the chain was bad"));
+
+        assertThrows(SmbException.class, () -> check(response));
+    }
+
+    private void check(final Smb2EchoResponse response) throws SmbException {
+        this.transport.checkStatus2(new Smb2EchoRequest(this.configuration), response);
+    }
+
+    /** Errors a server may report before it gets as far as signing, leaving the signature empty or echoing the request's. */
     @ParameterizedTest
     @ValueSource(ints = { 0xC00000C9, 0xC0000128, 0xC000000D })
-    @DisplayName("an early error is accepted with a zero or echoed signature, not with any other")
+    @DisplayName("an early error is accepted with a zero or echoed signature, and can only produce that error")
     void earlyErrorIsAcceptedWithZeroOrEchoedSignature(final int status) throws Exception {
         final Smb2EchoResponse zero = send();
         assertDoesNotThrow(() -> receive(zero, reply(status)));
+        assertThrows(SmbException.class, () -> check(zero));
 
         final Smb2EchoResponse echoed = send();
         final byte[] echo = reply(status);
         echo[16] |= 0x08; // SIGNED
         System.arraycopy(this.sentSignature, 0, echo, 48, 16);
         assertDoesNotThrow(() -> receive(echoed, echo));
-
-        final Smb2EchoResponse other = send();
-        final byte[] wrong = reply(status);
-        wrong[16] |= 0x08;
-        wrong[48] = 1;
-        assertRefused(other, wrong);
+        assertThrows(SmbException.class, () -> check(echoed));
     }
 
+    /** STATUS_INVALID_PARAMETER is not an error for every IOCTL, and then the reply carries output data. */
     @Test
-    @DisplayName("where signing is not required an unsigned reply is accepted, a wrongly signed one is not")
-    void optionalSigning() throws Exception {
-        this.clientDigest.setSignatureRequired(false);
+    @DisplayName("an unsigned IOCTL reply with data is refused whatever its status")
+    void unsignedIoctlDataIsRefused() throws Exception {
+        final byte[] message = new byte[64 + 48 + 12];
+        System.arraycopy(reply(STATUS_SUCCESS), 0, message, 0, 64);
+        message[8] = 0x0D;
+        message[11] = (byte) 0xC0; // STATUS_INVALID_PARAMETER
+        message[12] = 0x0B; // IOCTL
+        message[64] = 49;
+        final int copyChunk = Smb2IoctlRequest.FSCTL_SRV_COPYCHUNK;
+        for (int i = 0; i < 4; i++) {
+            message[68 + i] = (byte) (copyChunk >>> 8 * i);
+        }
+        message[96] = 112; // output offset
+        message[100] = 12; // output count
 
-        final Smb2EchoResponse unsigned = send();
-        assertDoesNotThrow(() -> receive(unsigned, reply(STATUS_SUCCESS)));
+        final Smb2IoctlResponse response = new Smb2IoctlRequest(this.configuration, copyChunk).initResponse(this.cifsContext);
+        response.setDigest(this.clientDigest);
+        response.setReadSize(message.length);
 
-        final Smb2EchoResponse wrong = send();
-        final byte[] message = signed(reply(STATUS_SUCCESS));
-        message[48] ^= 1;
-        assertRefused(wrong, message);
+        final SMBProtocolDecodingException e = assertThrows(SMBProtocolDecodingException.class, () -> response.decode(message, 0));
+        assertTrue(e.getMessage().contains("Signature verification failed"), e.getMessage());
     }
 }
