@@ -645,6 +645,9 @@ final class SmbSessionImpl implements SmbSessionInternal {
                                 throw new SmbException("Signature validation failed");
                             }
                         }
+                        // Sessions are also signed where neither side requires it, and there the server is not held
+                        // to signing what it sends back.
+                        dgst.setSignatureRequired(trans.isSigningEnforced());
                         setDigest(dgst);
                     } else if (trans.getContext().getConfig().isSigningEnabled()) {
                         throw new SmbException("Signing enabled but no session key available");

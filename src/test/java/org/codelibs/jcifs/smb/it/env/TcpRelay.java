@@ -24,6 +24,7 @@ import java.net.Socket;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -67,6 +68,9 @@ public final class TcpRelay implements AutoCloseable {
     private final Object replyGate = new Object();
 
     private boolean holdingReplies;
+
+    /** Set while the next piece of server data is to be altered on its way through. */
+    private final AtomicBoolean corruptNextReply = new AtomicBoolean();
 
     private TcpRelay(final String targetHost, final int targetPort) throws IOException {
         this.targetHost = targetHost;
@@ -153,6 +157,15 @@ public final class TcpRelay implements AutoCloseable {
         }
     }
 
+    /**
+     * Flips one bit in the last byte of the next data the server sends, leaving its length as it was. To the client
+     * that is a reply that is well formed but is not the one the server signed. An interim reply on its own is
+     * passed over: it carries no signature, so altering it changes nothing a client could check.
+     */
+    public void corruptNextReply() {
+        this.corruptNextReply.set(true);
+    }
+
     @Override
     public void close() {
         this.closed = true;
@@ -196,6 +209,9 @@ public final class TcpRelay implements AutoCloseable {
                 while ((read = in.read(buffer)) != -1) {
                     if (carriesReplies) {
                         awaitReplyRelease();
+                        if (!isLoneInterimReply(buffer, read) && this.corruptNextReply.compareAndSet(true, false)) {
+                            buffer[read - 1] ^= 1;
+                        }
                     }
                     out.write(buffer, 0, read);
                     out.flush();
@@ -211,6 +227,17 @@ public final class TcpRelay implements AutoCloseable {
         }, "smb-it-relay-pump-" + port());
         pumping.setDaemon(true);
         pumping.start();
+    }
+
+    /**
+     * Whether the data is a single SMB2 message with status STATUS_PENDING: a 4 byte session header, then the
+     * status at offset 8 of the SMB2 header.
+     */
+    private static boolean isLoneInterimReply(final byte[] data, final int length) {
+        if (length < 16 || length != 4 + ((data[1] & 0xFF) << 16 | (data[2] & 0xFF) << 8 | data[3] & 0xFF)) {
+            return false;
+        }
+        return data[12] == 0x03 && data[13] == 0x01 && data[14] == 0 && data[15] == 0;
     }
 
     private void awaitReplyRelease() throws InterruptedException {

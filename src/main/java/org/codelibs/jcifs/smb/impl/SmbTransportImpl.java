@@ -1566,9 +1566,10 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
             }
         } catch (final Exception e) {
             log.warn("Failure decoding message, disconnecting transport", e);
-            response.exception(e);
-            synchronized (response) {
-                response.notifyAll();
+            // The whole chain, so that a caller already past the first response does not wait for one that will
+            // never be read.
+            for (CommonServerMessageBlockResponse cur = (CommonServerMessageBlockResponse) resp; cur != null; cur = cur.getNextResponse()) {
+                cur.exception(e);
             }
             throw e;
         } finally {
@@ -1962,6 +1963,10 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
      * @throws SmbException
      */
     boolean checkStatus2(final ServerMessageBlock2 req, final Response resp) throws SmbException {
+        // Nothing in a reply that did not verify is to be acted on, its status included
+        if (resp.isVerifyFailed()) {
+            throw new SMBSignatureValidationException("Signature verification failed.");
+        }
         boolean cont = false;
         switch (resp.getErrorCode()) {
         case NtStatus.NT_STATUS_SUCCESS:
@@ -2017,9 +2022,6 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 log.debug("Error code: 0x" + Hexdump.toHexString(resp.getErrorCode(), 8) + " for " + req.getClass().getSimpleName());
             }
             throw new SmbException(resp.getErrorCode(), null);
-        }
-        if (resp.isVerifyFailed()) {
-            throw new SMBSignatureValidationException("Signature verification failed.");
         }
         return cont;
     }
@@ -2122,6 +2124,9 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
         } catch (final SmbException se) {
             throw se;
         } catch (final IOException ioe) {
+            if (this.smb2) {
+                checkSignaturesVerified(request, ioe);
+            }
             throw new SmbException(ioe.getMessage(), ioe);
         }
 
@@ -2131,6 +2136,21 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
 
         checkStatus(request, response);
         return response;
+    }
+
+    /**
+     * Reports a reply whose signature did not verify as that, not as the transport failure it also caused. A
+     * transport failure makes the tree send the request again, and the server may already have carried it out.
+     */
+    private static void checkSignaturesVerified(final CommonServerMessageBlockRequest request, final IOException failure)
+            throws SMBSignatureValidationException {
+        for (CommonServerMessageBlockResponse cur = request.getResponse(); cur != null; cur = cur.getNextResponse()) {
+            if (cur.isVerifyFailed()) {
+                // The cause must not be the TransportException, which is what marks a failure as worth retrying
+                final Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+                throw new SMBSignatureValidationException("Signature verification failed for a reply from the server", cause);
+            }
+        }
     }
 
     /**
