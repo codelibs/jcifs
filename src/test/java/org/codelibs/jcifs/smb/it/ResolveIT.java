@@ -89,4 +89,28 @@ class ResolveIT extends AbstractSmbIT {
                     "UNC paths diverged: " + fromWithSlash.getUncPath() + " vs " + fromWithoutSlash.getUncPath());
         }
     }
+
+    @Test
+    @DisplayName("an absolute name is written where its URL points, not below the parent")
+    void absoluteNameIsNotResolvedBelowTheParent() throws Exception {
+        final CIFSContext context = server().context();
+        final String dirName = "resolve-" + UUID.randomUUID();
+        final String share = server().share();
+
+        this.workDir = new SmbFile(server().url(share, dirName + "/"), context);
+        this.workDir.mkdirs();
+
+        try (SmbFile parent = new SmbFile(this.workDir, "parent/")) {
+            parent.mkdirs();
+
+            writeFile(parent, "/" + share + "/" + dirName + "/from-root.txt", "from root").close();
+            writeFile(parent, server().url(share, dirName + "/from-url.txt"), "from url").close();
+
+            try (SmbFile fromRoot = new SmbFile(server().url(share, dirName + "/from-root.txt"), context);
+                    SmbFile fromUrl = new SmbFile(server().url(share, dirName + "/from-url.txt"), context)) {
+                assertTrue(fromRoot.exists(), "not written to " + fromRoot.getPath());
+                assertTrue(fromUrl.exists(), "not written to " + fromUrl.getPath());
+            }
+        }
+    }
 }
