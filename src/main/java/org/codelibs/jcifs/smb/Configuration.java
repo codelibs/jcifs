@@ -159,6 +159,21 @@ public interface Configuration {
     boolean isRequireSecureNegotiate();
 
     /**
+     * Have the server repeat what was negotiated on tree connect (FSCTL_VALIDATE_NEGOTIATE_INFO, signed SMB 3.0 and
+     * 3.0.2 sessions)
+     *
+     * Property {@code jcifs.client.validateNegotiate} (boolean, default false)
+     *
+     * Off by default: servers or middleboxes that do not answer the request as expected make the connection fail.
+     * Has no effect if {@link #isRequireSecureNegotiate()} is false.
+     *
+     * @return whether to validate the negotiation
+     */
+    default boolean isValidateNegotiate() {
+        return false;
+    }
+
+    /**
      * Enable port 139 failover
      *
      * Property {@code jcifs.client.port139.enabled} (boolean, default false)

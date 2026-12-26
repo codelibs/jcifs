@@ -117,6 +117,7 @@ class ValidateNegotiateIT extends AbstractSmbIT {
 
     private CIFSContext context(final DialectVersion min, final DialectVersion max, final Properties extra) throws Exception {
         final Properties props = new Properties();
+        props.setProperty("jcifs.client.validateNegotiate", "true");
         props.putAll(extra);
         props.setProperty("jcifs.client.minVersion", min.name());
         props.setProperty("jcifs.client.maxVersion", max.name());
@@ -220,6 +221,20 @@ class ValidateNegotiateIT extends AbstractSmbIT {
         final Validations validations = new Validations();
         try (TcpRelay relay = watchedRelay(validations)) {
             roundTrip(context(dialect, dialect, new Properties()), relay, server().share());
+            validations.assertNone();
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = DialectVersion.class, names = { "SMB300", "SMB302" })
+    @DisplayName("no validation is sent unless enabled")
+    void validationIsOffByDefault(final DialectVersion dialect) throws Exception {
+        final Properties props = new Properties();
+        props.setProperty("jcifs.client.minVersion", dialect.name());
+        props.setProperty("jcifs.client.maxVersion", dialect.name());
+        final Validations validations = new Validations();
+        try (TcpRelay relay = watchedRelay(validations)) {
+            roundTrip(server().context(props), relay, server().share());
             validations.assertNone();
         }
     }

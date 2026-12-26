@@ -484,4 +484,15 @@ class PropertyConfigurationTest extends BaseTest {
         assertEquals(defaults.getResponseTimeout(), testConfig.getResponseTimeout());
         assertEquals(defaults.getLanManCompatibility(), testConfig.getLanManCompatibility());
     }
+
+    @Test
+    void validateNegotiateIsOffUnlessSet() throws Exception {
+        final java.util.Properties properties = new java.util.Properties();
+        org.junit.jupiter.api.Assertions.assertFalse(new PropertyConfiguration(properties).isValidateNegotiate());
+
+        properties.setProperty("jcifs.client.validateNegotiate", "true");
+        final PropertyConfiguration enabled = new PropertyConfiguration(properties);
+        org.junit.jupiter.api.Assertions.assertTrue(enabled.isValidateNegotiate());
+        org.junit.jupiter.api.Assertions.assertTrue(new DelegatingConfiguration(enabled).isValidateNegotiate());
+    }
 }

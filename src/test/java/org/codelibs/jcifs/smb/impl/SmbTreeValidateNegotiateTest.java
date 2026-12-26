@@ -101,6 +101,7 @@ class SmbTreeValidateNegotiateTest {
         when(this.session.getDigest()).thenReturn(mock(Smb2SigningDigest.class));
         when(this.context.getConfig()).thenReturn(this.config);
         when(this.config.isRequireSecureNegotiate()).thenReturn(true);
+        when(this.config.isValidateNegotiate()).thenReturn(true);
         when(this.config.getTransactionBufferSize()).thenReturn(65024);
         when(this.transport.isSMB2()).thenReturn(true);
         when(this.transport.getContext()).thenReturn(this.context);
@@ -247,6 +248,15 @@ class SmbTreeValidateNegotiateTest {
     @DisplayName("requireSecureNegotiate=false sends nothing")
     void turnedOffSendsNothing() throws Exception {
         when(this.config.isRequireSecureNegotiate()).thenReturn(false);
+
+        assertTrue(connect().isConnected());
+        assertTrue(this.validations.isEmpty());
+    }
+
+    @Test
+    @DisplayName("validateNegotiate=false, the default, sends nothing")
+    void notEnabledSendsNothing() throws Exception {
+        when(this.config.isValidateNegotiate()).thenReturn(false);
 
         assertTrue(connect().isConnected());
         assertTrue(this.validations.isEmpty());

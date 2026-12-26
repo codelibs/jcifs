@@ -748,7 +748,7 @@ class SmbTreeImpl implements SmbTreeInternal {
      * @throws CIFSException if the answer differs from the NEGOTIATE response, or there is no answer to trust
      */
     private void validateNegotiation(final SmbTransportImpl trans, final SmbSessionImpl sess) throws CIFSException {
-        if (!trans.isSMB2() || !sess.getConfig().isRequireSecureNegotiate()) {
+        if (!trans.isSMB2() || !sess.getConfig().isRequireSecureNegotiate() || !sess.getConfig().isValidateNegotiate()) {
             log.debug("Secure negotiation does not apply");
             return;
         }
