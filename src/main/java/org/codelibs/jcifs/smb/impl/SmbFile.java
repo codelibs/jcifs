@@ -435,6 +435,9 @@ public class SmbFile extends URLConnection implements SmbResource, SmbConstants 
      * <p>
      * The <code>context</code> is always treated as the directory the name is resolved in, even if its URL does not
      * carry the trailing slash that a directory URL is required to have.
+     * <p>
+     * A <code>name</code> starting with "/" is the exception, it is resolved from the root of the parent's server, and a
+     * <code>name</code> starting with "smb://" or "//" names the server itself. Neither is located below the parent.
      *
      * @param context
      *            A base <code>SmbFile</code> that serves as the parent resource
@@ -450,7 +453,16 @@ public class SmbFile extends URLConnection implements SmbResource, SmbConstants 
         this(isWorkgroup(context) ? new URL(null, "smb://" + checkName(name), context.getContext().getUrlHandler())
                 : new URL(getBaseURL(context), encodeReference(checkName(name)), context.getContext().getUrlHandler()),
                 context.getContext());
-        setContext(context, name);
+        // A name with its own server is located by the URL built above alone. A name starting with "/" takes only the
+        // server from the parent; its share and path come from the name, as the URL path carries "?" and trailing spaces
+        // in their encoded form
+        if (!hasServer(name)) {
+            if (name.startsWith("/")) {
+                this.fileLocator.canonicalizePath(name);
+            } else {
+                setContext(context, name);
+            }
+        }
     }
 
     /**
@@ -541,10 +553,18 @@ public class SmbFile extends URLConnection implements SmbResource, SmbConstants 
      * described in the class documentation, every other name is relative to the parent.
      */
     private static String encodeReference(final String name) {
-        if (name.startsWith("/") || name.regionMatches(true, 0, "smb://", 0, 6)) {
+        if (name.startsWith("/") || hasServer(name)) {
             return encodeName(name);
         }
         return encodeRelativePath(name);
+    }
+
+    /**
+     * Whether the second argument of a constructor names a server of its own, as "smb://server/..." and "//server/..."
+     * do.
+     */
+    private static boolean hasServer(final String name) {
+        return name.startsWith("//") || name.regionMatches(true, 0, "smb://", 0, 6);
     }
 
     private static String encodeRelativePath(final String name) {

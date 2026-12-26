@@ -18,6 +18,7 @@
 package org.codelibs.jcifs.smb.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.SmbConstants;
@@ -153,6 +154,45 @@ class SmbFileResolveChildTest {
         try (SmbFile dir = new SmbFile("smb://host/testshare/dir/", context());
                 SmbFile listed = new SmbFile(dir, name, true, SmbConstants.TYPE_FILESYSTEM, 0, 0L, 0L, 0L, 0L, 0L)) {
             assertEquals("host", listed.getURL().getHost());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "NULL", value = {
+            // parent, name, server, share, UNC path, URL path
+            "smb://host/share/foo/bar/, /share2/zig/zag, host, share2, \\zig\\zag, /share2/zig/zag",
+            "smb://host/share/foo/bar/, /share2/zig/, host, share2, \\zig\\, /share2/zig/",
+            "smb://host/share/foo/bar/, /share2, host, share2, \\, /share2", "smb://host/share/zig/zag, /, host, NULL, \\, /",
+            "smb://127.0.0.1, /share2/zig, 127.0.0.1, share2, \\zig, /share2/zig",
+            "smb://host/share/dir/, smb://127.0.0.1/public/y.txt, 127.0.0.1, public, \\y.txt, /public/y.txt",
+            "smb://host/share/dir/, SMB://127.0.0.1/public/y.txt, 127.0.0.1, public, \\y.txt, /public/y.txt",
+            "smb://host/share/dir/, //127.0.0.1/public/y.txt, 127.0.0.1, public, \\y.txt, /public/y.txt" })
+    @DisplayName("an absolute second argument is read and written where its URL points, not below the parent")
+    void testAbsoluteSecondArgumentLocation(final String parent, final String name, final String server, final String share,
+            final String unc, final String urlPath) throws Exception {
+        try (SmbFile dir = new SmbFile(parent, context()); SmbFile file = new SmbFile(dir, name)) {
+            assertEquals(server, file.getLocator().getServer());
+            assertEquals(share, file.getLocator().getShare());
+            assertEquals(unc, file.getLocator().getUNCPath());
+            assertEquals(urlPath, file.getLocator().getURLPath());
+        }
+    }
+
+    @Test
+    @DisplayName("characters a URL treats specially stay part of the file name of an absolute second argument")
+    void testAbsoluteSecondArgumentKeepsSpecialCharacters() throws Exception {
+        try (SmbFile dir = new SmbFile("smb://host/share/dir/", context()); SmbFile file = new SmbFile(dir, "/share2/a#1 ?.txt ")) {
+            assertEquals("\\a#1 ?.txt ", file.getLocator().getUNCPath());
+        }
+    }
+
+    @Test
+    @DisplayName("a listed name starting with \"/\" never moves the child to another share")
+    void testListedNameKeepsShare() throws Exception {
+        try (SmbFile dir = new SmbFile("smb://host/testshare/dir/", context());
+                SmbFile listed = new SmbFile(dir, "/other/x", true, SmbConstants.TYPE_FILESYSTEM, 0, 0L, 0L, 0L, 0L, 0L)) {
+            assertEquals("testshare", listed.getLocator().getShare());
+            assertTrue(listed.getLocator().getUNCPath().startsWith("\\dir\\"));
         }
     }
 }

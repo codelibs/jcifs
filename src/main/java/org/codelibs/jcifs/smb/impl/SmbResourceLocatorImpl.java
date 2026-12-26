@@ -558,8 +558,18 @@ class SmbResourceLocatorImpl implements SmbResourceLocatorInternal, Cloneable {
      * @throws MalformedURLException
      *
      */
-    private synchronized void canonicalizePath() {
-        final char[] in = this.url.getPath().toCharArray();
+    private void canonicalizePath() {
+        canonicalizePath(this.url.getPath());
+    }
+
+    /**
+     * Derives the share, the UNC path and the URL path of this resource from a path that starts at the server root.
+     *
+     * @param path the path, starting with "/"
+     * @throws RuntimeCIFSException if the path does not start with "/"
+     */
+    synchronized void canonicalizePath(final String path) {
+        final char[] in = path.toCharArray();
         final char[] out = new char[in.length];
         final int length = in.length;
         int prefixLen = 0, state = 0;
