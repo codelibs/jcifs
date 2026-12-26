@@ -235,6 +235,8 @@ public class BaseConfiguration implements Configuration {
     protected DialectVersion maxVersion;
     /** Whether to require secure negotiate validation */
     protected boolean requireSecureNegotiate = true;
+    /** Whether to send the negotiate validation request on tree connect */
+    protected boolean validateNegotiate;
     /** Whether to send NTLM target name during authentication */
     protected boolean sendNTLMTargetName = true;
     private byte[] machineId;
@@ -371,6 +373,11 @@ public class BaseConfiguration implements Configuration {
     @Override
     public boolean isRequireSecureNegotiate() {
         return this.requireSecureNegotiate;
+    }
+
+    @Override
+    public boolean isValidateNegotiate() {
+        return this.validateNegotiate;
     }
 
     @Override

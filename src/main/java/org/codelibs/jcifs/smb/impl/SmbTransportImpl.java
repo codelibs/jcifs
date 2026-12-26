@@ -160,6 +160,8 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
     private SmbNegotiationResponse negotiated;
 
     private SMBSigningDigest digest;
+    /** The SMB2 NEGOTIATE request the server saw, which SMB 3.0 and 3.0.2 validate on each tree connect. */
+    private Smb2NegotiateRequest negotiateRequest;
 
     private final Semaphore credits = new Semaphore(1, true);
 
@@ -304,6 +306,13 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
      */
     public SMBSigningDigest getDigest() {
         return this.digest;
+    }
+
+    /**
+     * @return the NEGOTIATE request of an SMB2 connection
+     */
+    Smb2NegotiateRequest getNegotiateRequest() {
+        return this.negotiateRequest;
     }
 
     /**
@@ -798,6 +807,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
         /* Adjust negotiated values */
         this.tconHostName = this.address.getHostName();
         this.negotiated = resp.getResponse();
+        this.negotiateRequest = resp.getRequest() instanceof final Smb2NegotiateRequest smb2Request ? smb2Request : null;
         if (resp.getResponse().getSelectedDialect().atLeast(DialectVersion.SMB311)) {
             updatePreauthHash(resp.getRequestRaw());
             updatePreauthHash(resp.getResponseRaw());

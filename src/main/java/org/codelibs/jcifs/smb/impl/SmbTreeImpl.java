@@ -67,6 +67,10 @@ import org.slf4j.LoggerFactory;
 
 class SmbTreeImpl implements SmbTreeInternal {
 
+    private static final int VALIDATE_NEGOTIATE_RESPONSE_SIZE = 24;
+    private static final int NT_STATUS_USER_SESSION_DELETED = 0xC0000203;
+    private static final int NT_STATUS_NETWORK_SESSION_EXPIRED = 0xC000035C;
+
     private static final Logger log = LoggerFactory.getLogger(SmbTreeImpl.class);
 
     private static AtomicLong TREE_CONN_COUNTER = new AtomicLong();
@@ -629,7 +633,8 @@ class SmbTreeImpl implements SmbTreeInternal {
                     }
                     return null;
                 } catch (final IOException se) {
-                    if (request != null && request.getResponse() != null) {
+                    // A refused negotiation is not to be tried again by setting up the tree a second time
+                    if (!(se instanceof SMBProtocolDowngradeException) && request != null && request.getResponse() != null) {
                         // tree connect might still have succeeded
                         response = (TreeConnectResponse) request.getResponse();
                         if (response.isReceived() && !response.isError() && response.getErrorCode() == NtStatus.NT_STATUS_SUCCESS) {
@@ -640,6 +645,12 @@ class SmbTreeImpl implements SmbTreeInternal {
                             try {
                                 treeConnected(transport, sess, response);
                                 established = true;
+                            } catch (final SMBProtocolDowngradeException e2) {
+                                // This, not the failure of the request chained to the tree connect, is what the
+                                // caller needs to hear
+                                this.connectionState.set(0);
+                                e2.addSuppressed(se);
+                                throw e2;
                             } catch (final IOException e2) {
                                 // treeConnected rejects this response as well, so the tree never reached the
                                 // connected state. Fall through to the failure path below instead of letting the
@@ -728,59 +739,86 @@ class SmbTreeImpl implements SmbTreeInternal {
     }
 
     /**
+     * Has the server repeat what was negotiated, in a signed or encrypted exchange (MS-SMB2 3.2.5.5). The server in
+     * turn compares what the client says it sent, and drops the connection if it saw something else. SMB 3.1.1 has
+     * preauthentication integrity instead.
+     *
      * @param trans
      * @param sess
-     * @throws CIFSException
-     *
+     * @throws CIFSException if the answer differs from the NEGOTIATE response, or there is no answer to trust
      */
     private void validateNegotiation(final SmbTransportImpl trans, final SmbSessionImpl sess) throws CIFSException {
-        if (!trans.isSMB2() || trans.getDigest() == null || !sess.getConfig().isRequireSecureNegotiate()) {
+        if (!trans.isSMB2() || !sess.getConfig().isRequireSecureNegotiate() || !sess.getConfig().isValidateNegotiate()) {
             log.debug("Secure negotiation does not apply");
             return;
         }
 
         final Smb2NegotiateResponse nego = (Smb2NegotiateResponse) trans.getNegotiateResponse();
-        if (nego.getSelectedDialect().atLeast(DialectVersion.SMB311)) {
-            // have preauth integrity instead
-            log.debug("Secure negotiation does not apply, is SMB3.1");
+        final DialectVersion dialect = nego.getSelectedDialect();
+        if (!dialect.atLeast(DialectVersion.SMB300) || dialect.atLeast(DialectVersion.SMB311)) {
+            log.debug("Secure negotiation does not apply to " + dialect);
             return;
         }
-        final Smb2NegotiateRequest negoReq = new Smb2NegotiateRequest(sess.getConfig(), trans.getRequestSecurityMode(nego));
+        // Guest and anonymous sessions have no key to protect the exchange with
+        if (sess.getDigest() == null) {
+            log.debug("Secure negotiation does not apply to an unsigned session");
+            return;
+        }
+
+        // The server compares these with what it received, so they come from the request that was sent
+        final Smb2NegotiateRequest offered = trans.getNegotiateRequest();
 
         log.debug("Sending VALIDATE_NEGOTIATE_INFO");
         final Smb2IoctlRequest req = new Smb2IoctlRequest(sess.getConfig(), Smb2IoctlRequest.FSCTL_VALIDATE_NEGOTIATE_INFO);
         req.setFlags(Smb2IoctlRequest.SMB2_O_IOCTL_IS_FSCTL);
-        req.setInputData(new ValidateNegotiateInfoRequest(negoReq.getCapabilities(), negoReq.getClientGuid(),
-                (short) negoReq.getSecurityMode(), negoReq.getDialects()));
+        req.setMaxOutputResponse(VALIDATE_NEGOTIATE_RESPONSE_SIZE);
+        req.setInputData(new ValidateNegotiateInfoRequest(offered.getCapabilities(), offered.getClientGuid(), offered.getSecurityMode(),
+                offered.getDialects()));
 
-        Smb2IoctlResponse resp;
+        final Smb2IoctlResponse resp;
         try {
             resp = send(req, RequestParam.NO_RETRY);
         } catch (final SMBSignatureValidationException e) {
             throw new SMBProtocolDowngradeException("Signature error during negotiate validation", e);
         } catch (final SmbException e) {
-            if (log.isDebugEnabled()) {
-                log.debug(String.format("VALIDATE_NEGOTIATE_INFO response code 0x%x", e.getNtStatus()));
-            }
-            log.trace("VALIDATE_NEGOTIATE_INFO returned error", e);
-            if (req.getResponse().isReceived() && req.getResponse().isVerifyFailed()
-                    || e.getNtStatus() == NtStatus.NT_STATUS_ACCESS_DENIED) {
-                // this is the signature error
-                throw new SMBProtocolDowngradeException("Signature error during negotiate validation", e);
-            }
-
-            // other errors are treated as success
+            checkValidationError(req.getResponse(), e);
             return;
         }
         final ValidateNegotiateInfoResponse out = resp.getOutputData(ValidateNegotiateInfoResponse.class);
 
-        if (nego.getSecurityMode() != out.getSecurityMode() || nego.getCapabilities() != out.getCapabilities()
-                || nego.getDialectRevision() != out.getDialect() || !Arrays.equals(nego.getServerGuid(), out.getServerGuid())) {
-            log.debug("Secure negotiation failure");
-            throw new CIFSException("Mismatched attributes validating negotiate info");
+        if (resp.getOutputLength() < VALIDATE_NEGOTIATE_RESPONSE_SIZE || nego.getSecurityMode() != out.getSecurityMode()
+                || nego.getCapabilities() != out.getCapabilities() || nego.getDialectRevision() != out.getDialect()
+                || !Arrays.equals(nego.getServerGuid(), out.getServerGuid())) {
+            throw new SMBProtocolDowngradeException("Negotiate validation does not match the NEGOTIATE response of the server");
         }
 
         log.debug("Secure negotiation OK");
+    }
+
+    /**
+     * Decides what a failed negotiate validation means. A server that does not implement it says so with a signed
+     * error, for which there is no single status; the connection is as good as it was.
+     *
+     * @param reply the reply to the validation, if any
+     * @param failure how sending it failed
+     * @throws CIFSException if the connection must not be used
+     */
+    private static void checkValidationError(final Smb2IoctlResponse reply, final SmbException failure) throws CIFSException {
+        if (reply == null || !reply.isReceived() || reply.getException() != null) {
+            throw failure;
+        }
+        switch (reply.getErrorCode()) {
+        case NtStatus.NT_STATUS_ACCESS_DENIED:
+            throw new SMBProtocolDowngradeException("The server rejected the negotiate validation", failure);
+        // These say nothing about the server's support, and the first one is accepted unsigned
+        case NT_STATUS_USER_SESSION_DELETED:
+        case NT_STATUS_NETWORK_SESSION_EXPIRED:
+        case NtStatus.NT_STATUS_NETWORK_NAME_DELETED:
+        case NtStatus.NT_STATUS_SUCCESS:
+            throw failure;
+        default:
+            log.debug("The server does not validate the negotiation", failure);
+        }
     }
 
     /**

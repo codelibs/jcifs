@@ -329,4 +329,47 @@ class SmbTransportSignedReplyTest {
         final SMBProtocolDecodingException e = assertThrows(SMBProtocolDecodingException.class, () -> response.decode(message, 0));
         assertTrue(e.getMessage().contains("Signature verification failed"), e.getMessage());
     }
+
+    private static final int STATUS_FILE_CLOSED = 0xC0000128;
+    private static final int STATUS_NETWORK_NAME_DELETED = 0xC00000C9;
+
+    /** MS-SMB2 3.2.5.14.12: an answer to the negotiate validation that is not signed ends the connection. */
+    @ParameterizedTest
+    @ValueSource(ints = { STATUS_FILE_CLOSED, STATUS_NETWORK_NAME_DELETED })
+    @DisplayName("an early error answering the negotiate validation is refused unless it is signed")
+    void unsignedNegotiateValidationErrorIsRefused(final int status) {
+        final Smb2IoctlResponse validation = ioctlResponse(Smb2IoctlRequest.FSCTL_VALIDATE_NEGOTIATE_INFO);
+        final byte[] message = ioctlError(status);
+        validation.setReadSize(message.length);
+
+        final SMBProtocolDecodingException e = assertThrows(SMBProtocolDecodingException.class, () -> validation.decode(message, 0));
+        assertTrue(e.getMessage().contains("Signature verification failed"), e.getMessage());
+
+        final Smb2IoctlResponse other = ioctlResponse(Smb2IoctlRequest.FSCTL_DFS_GET_REFERRALS);
+        final byte[] same = ioctlError(status);
+        other.setReadSize(same.length);
+        assertDoesNotThrow(() -> other.decode(same, 0));
+    }
+
+    @Test
+    @DisplayName("a signed error answering the negotiate validation is accepted")
+    void signedNegotiateValidationErrorIsAccepted() {
+        final Smb2IoctlResponse validation = ioctlResponse(Smb2IoctlRequest.FSCTL_VALIDATE_NEGOTIATE_INFO);
+        final byte[] message = signed(ioctlError(STATUS_FILE_CLOSED));
+        validation.setReadSize(message.length);
+
+        assertDoesNotThrow(() -> validation.decode(message, 0));
+    }
+
+    private Smb2IoctlResponse ioctlResponse(final int controlCode) {
+        final Smb2IoctlResponse response = new Smb2IoctlRequest(this.configuration, controlCode).initResponse(this.cifsContext);
+        response.setDigest(this.clientDigest);
+        return response;
+    }
+
+    private static byte[] ioctlError(final int status) {
+        final byte[] message = reply(status);
+        message[12] = 0x0B; // IOCTL
+        return message;
+    }
 }

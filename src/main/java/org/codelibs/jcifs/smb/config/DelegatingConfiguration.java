@@ -96,6 +96,11 @@ public class DelegatingConfiguration implements Configuration {
         return this.delegate.isRequireSecureNegotiate();
     }
 
+    @Override
+    public boolean isValidateNegotiate() {
+        return this.delegate.isValidateNegotiate();
+    }
+
     /**
      * {@inheritDoc}
      *

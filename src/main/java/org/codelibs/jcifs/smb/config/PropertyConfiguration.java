@@ -119,6 +119,7 @@ public final class PropertyConfiguration extends BaseConfiguration implements Co
         initEncryptionCiphers(p.getProperty("jcifs.client.encryptionCiphers"));
         initSigningAlgorithms(p.getProperty("jcifs.client.signingAlgorithms"));
         this.requireSecureNegotiate = Config.getBoolean(p, "jcifs.client.requireSecureNegotiate", true);
+        this.validateNegotiate = Config.getBoolean(p, "jcifs.client.validateNegotiate", false);
         this.sendNTLMTargetName = Config.getBoolean(p, "jcifs.client.SendNTLMTargetName", true);
 
         this.lanmanCompatibility = Config.getInt(p, "jcifs.lmCompatibility", 3);

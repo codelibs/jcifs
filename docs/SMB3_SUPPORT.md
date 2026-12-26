@@ -57,7 +57,7 @@ out-of-range dialect fails the connection.
 | Signing, AES-128-CMAC (SMB 3.x) | Supported | Via Bouncy Castle. The default on every SMB3 dialect, and the only option below 3.1.1. |
 | Inbound signature verification | Supported | Fail-closed: an unsigned response where a digest is in force also counts as a failure. Skipped for `STATUS_PENDING` interim responses, and for encrypted messages, which the AEAD tag authenticates instead (MS-SMB2 3.1.4.1). |
 | Pre-auth integrity, SHA-512 (SMB 3.1.1) | Supported | Chained over NEGOTIATE and every non-final SESSION_SETUP and fed into signing-key derivation, so tampering surfaces as a signature failure. Skipped for anonymous sessions. |
-| Secure negotiate (`FSCTL_VALIDATE_NEGOTIATE_INFO`) | Supported | Sent on tree connect for signed SMB 2.1–3.0.2 sessions. Security mode, capabilities, dialect and server GUID are compared, and a mismatch disconnects the transport. Not used on 3.1.1, which relies on pre-auth integrity. Knob: `jcifs.client.requireSecureNegotiate`, default `true`. |
+| Secure negotiate (`FSCTL_VALIDATE_NEGOTIATE_INFO`) | Supported | Off by default. When enabled, sent on tree connect for signed SMB 3.0 and 3.0.2 sessions. Security mode, capabilities, dialect and server GUID are compared, and a mismatch disconnects the transport. Not sent on SMB 2.x. Not used on 3.1.1, which relies on pre-auth integrity. Enable with `jcifs.client.validateNegotiate=true`; `jcifs.client.requireSecureNegotiate=false` turns it off. |
 | Authentication: NTLMSSP, Kerberos, SPNEGO | Supported | |
 | AES-128-GMAC signing (SMB 3.1.1) | Supported | Negotiated in a `SIGNING_CAPABILITIES` context, and offered after AES-CMAC by default so the algorithm an existing deployment negotiates does not change — see `jcifs.client.signingAlgorithms`. The nonce is built per message from the MessageId plus a direction bit (MS-SMB2 3.1.4.1), so unlike CMAC the MAC is re-initialised for every message. A server that returns no context signs with AES-CMAC, as before. |
 
@@ -393,7 +393,8 @@ decompressed cannot be measured either, so there is no way to find the next one.
 | `jcifs.client.signingPreferred` | `false` | **Does not enable SMB2 signing** — see above. |
 | `jcifs.client.signingEnforced` | `false` | Require signing. Use this one. |
 | `jcifs.client.ipcSigningEnforced` | `true` | Require signing on IPC$. |
-| `jcifs.client.requireSecureNegotiate` | `true` | Validate the negotiate exchange on tree connect. |
+| `jcifs.client.requireSecureNegotiate` | `true` | Verify signatures on error replies; also required for `validateNegotiate`. |
+| `jcifs.client.validateNegotiate` | `false` | Validate the negotiate exchange on tree connect (SMB 3.0 and 3.0.2). |
 | `jcifs.client.encryptionEnabled` | `false` | Opt in to SMB3 encryption — see [Encryption](#encryption). |
 | `jcifs.client.encryptionRequired` | `false` | Require SMB3 encryption on every message, including the TREE_CONNECT; the client fails instead of sending cleartext when encryption is unavailable. Implies `encryptionEnabled`. |
 | `jcifs.client.compressionEnabled` | `false` | Opt in to SMB 3.1.1 compression of what the client reads — see [Compression](#compression-what-is-and-is-not-done). No effect below SMB 3.1.1, and none against a server that does not implement it. |
