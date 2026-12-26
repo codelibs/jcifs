@@ -18,6 +18,7 @@
 package org.codelibs.jcifs.smb1;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -77,10 +78,17 @@ class SmbFileChildNameTest {
         assertEquals(new SmbFile(expected, this.auth).getPath(), new SmbFile(this.dir, name).getPath());
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(strings = { "smb://other/share", "//other/share", " //other/share" })
     @DisplayName("a listed name never moves the child to another server")
-    void listedNameKeepsServer() throws Exception {
-        assertEquals("server", listed("smb://other/share").getServer());
+    void listedNameKeepsServer(final String name) throws Exception {
+        assertEquals("server", listed(name).getServer());
+    }
+
+    @Test
+    @DisplayName("a listed name is never read as the query of the URL")
+    void listedNameIsNotAQuery() throws Exception {
+        assertNull(listed("x?server=other").getURL().getQuery());
     }
 
     @Test

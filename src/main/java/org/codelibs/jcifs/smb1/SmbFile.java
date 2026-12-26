@@ -623,7 +623,7 @@ public class SmbFile extends URLConnection implements SmbConstants {
     SmbFile(final SmbFile context, String name, final int type, final int attributes, final long createTime, final long lastModified,
             final long size) throws MalformedURLException, UnknownHostException {
         this(context.isWorkgroup0() ? new URL(null, "smb1://" + name + "/", Handler.SMB_HANDLER)
-                : new URL(context.url, relativeReference(name) + ((attributes & ATTR_DIRECTORY) > 0 ? "/" : "")));
+                : new URL(context.url, listedReference(name) + ((attributes & ATTR_DIRECTORY) > 0 ? "/" : "")));
 
         /* why was this removed before? DFS? copyTo? Am I going around in circles? */
         auth = context.auth;
@@ -668,6 +668,13 @@ public class SmbFile extends URLConnection implements SmbConstants {
             return name;
         }
         return relativeReference(name);
+    }
+
+    // A listed name comes from the server: it must not be read as a query or as a reference to another server or share.
+    private static String listedReference(final String name) {
+        final String encoded = name.replace("?", "%3f");
+        // URL ignores leading white space, as trim() does
+        return encoded.trim().startsWith("/") ? "./" + encoded : relativeReference(encoded);
     }
 
     // "./" keeps a ":" in the name from being read as the end of a URL scheme
