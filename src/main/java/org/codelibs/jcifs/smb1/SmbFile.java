@@ -467,7 +467,7 @@ public class SmbFile extends URLConnection implements SmbConstants {
 
     public SmbFile(final SmbFile context, final String name) throws MalformedURLException, UnknownHostException {
         this(context.isWorkgroup0() ? new URL(null, "smb1://" + name, Handler.SMB_HANDLER)
-                : new URL(context.url, name, Handler.SMB_HANDLER), context.auth);
+                : new URL(childBase(context.url), childReference(context.url, name), Handler.SMB_HANDLER), context.auth);
     }
 
     /**
@@ -484,7 +484,7 @@ public class SmbFile extends URLConnection implements SmbConstants {
      */
 
     public SmbFile(final String context, final String name) throws MalformedURLException {
-        this(new URL(new URL(null, context, Handler.SMB_HANDLER), name, Handler.SMB_HANDLER));
+        this(childURL(context, name));
     }
 
     /**
@@ -536,7 +536,7 @@ public class SmbFile extends URLConnection implements SmbConstants {
      *          do not follow the prescribed syntax
      */
     public SmbFile(final String context, final String name, final NtlmPasswordAuthentication auth) throws MalformedURLException {
-        this(new URL(new URL(null, context, Handler.SMB_HANDLER), name, Handler.SMB_HANDLER), auth);
+        this(childURL(context, name), auth);
     }
 
     /**
@@ -560,7 +560,7 @@ public class SmbFile extends URLConnection implements SmbConstants {
      */
     public SmbFile(final String context, final String name, final NtlmPasswordAuthentication auth, final int shareAccess)
             throws MalformedURLException {
-        this(new URL(new URL(null, context, Handler.SMB_HANDLER), name, Handler.SMB_HANDLER), auth);
+        this(childURL(context, name), auth);
         if ((shareAccess & ~(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)) != 0) {
             throw new RuntimeException("Illegal shareAccess parameter");
         }
@@ -588,7 +588,7 @@ public class SmbFile extends URLConnection implements SmbConstants {
      */
     public SmbFile(final SmbFile context, final String name, final int shareAccess) throws MalformedURLException, UnknownHostException {
         this(context.isWorkgroup0() ? new URL(null, "smb1://" + name, Handler.SMB_HANDLER)
-                : new URL(context.url, name, Handler.SMB_HANDLER), context.auth);
+                : new URL(childBase(context.url), childReference(context.url, name), Handler.SMB_HANDLER), context.auth);
         if ((shareAccess & ~(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)) != 0) {
             throw new RuntimeException("Illegal shareAccess parameter");
         }
@@ -623,7 +623,7 @@ public class SmbFile extends URLConnection implements SmbConstants {
     SmbFile(final SmbFile context, String name, final int type, final int attributes, final long createTime, final long lastModified,
             final long size) throws MalformedURLException, UnknownHostException {
         this(context.isWorkgroup0() ? new URL(null, "smb1://" + name + "/", Handler.SMB_HANDLER)
-                : new URL(context.url, name + ((attributes & ATTR_DIRECTORY) > 0 ? "/" : "")));
+                : new URL(childBase(context.url), listedReference(name) + ((attributes & ATTR_DIRECTORY) > 0 ? "/" : "")));
 
         /* why was this removed before? DFS? copyTo? Am I going around in circles? */
         auth = context.auth;
@@ -654,6 +654,37 @@ public class SmbFile extends URLConnection implements SmbConstants {
         isExists = true;
 
         attrExpiration = sizeExpiration = System.currentTimeMillis() + attrExpirationPeriod;
+    }
+
+    private static URL childURL(final String context, final String name) throws MalformedURLException {
+        final URL base = new URL(null, context, Handler.SMB_HANDLER);
+        return new URL(childBase(base), childReference(base, name), Handler.SMB_HANDLER);
+    }
+
+    // URL keeps the "./" of a child name when it is resolved against an empty path
+    private static URL childBase(final URL url) throws MalformedURLException {
+        return url.getPath().isEmpty() && !url.getHost().isEmpty() ? new URL(url, "/", Handler.SMB_HANDLER) : url;
+    }
+
+    // A name given by the caller may be an absolute reference. Below "smb1://" it names a server, such as an IPv6 address.
+    private static String childReference(final URL base, final String name) {
+        if (name == null || base.getHost().isEmpty() || name.startsWith("/") || name.regionMatches(true, 0, "smb://", 0, 6)
+                || name.regionMatches(true, 0, "smb1://", 0, 7)) {
+            return name;
+        }
+        return relativeReference(name);
+    }
+
+    // A listed name comes from the server: it must not be read as a query or as a reference to another server or share.
+    private static String listedReference(final String name) {
+        final String encoded = name.replace("?", "%3f");
+        // URL ignores leading white space, as trim() does
+        return encoded.trim().startsWith("/") ? "./" + encoded : relativeReference(encoded);
+    }
+
+    // "./" keeps a ":" in the name from being read as the end of a URL scheme
+    private static String relativeReference(final String name) {
+        return name.indexOf(':') < 0 ? name : "./" + name;
     }
 
     private SmbComBlankResponse blank_resp() {

@@ -448,7 +448,7 @@ public class SmbFile extends URLConnection implements SmbResource, SmbConstants 
      */
     public SmbFile(final SmbResource context, final String name) throws MalformedURLException, UnknownHostException {
         this(isWorkgroup(context) ? new URL(null, "smb://" + checkName(name), context.getContext().getUrlHandler())
-                : new URL(getBaseURL(context), encodeRelativePath(checkName(name)), context.getContext().getUrlHandler()),
+                : new URL(getBaseURL(context), encodeReference(checkName(name)), context.getContext().getUrlHandler()),
                 context.getContext());
         setContext(context, name);
     }
@@ -529,13 +529,30 @@ public class SmbFile extends URLConnection implements SmbResource, SmbConstants 
     private static URL getBaseURL(final SmbResource context) throws MalformedURLException {
         final URL u = context.getLocator().getURL();
         final String path = u.getPath();
-        if (path == null || path.isEmpty() || path.charAt(path.length() - 1) == '/') {
+        // an empty path gets a "/" too, URL keeps the "./" of a child name when it is resolved against an empty path
+        if (path == null || path.endsWith("/")) {
             return u;
         }
         return new URL(u, path + "/", context.getContext().getUrlHandler());
     }
 
-    private static String encodeRelativePath(String name) {
+    /**
+     * Encodes the second argument of a constructor. A name starting with "/" or "smb://" is an absolute reference, as
+     * described in the class documentation, every other name is relative to the parent.
+     */
+    private static String encodeReference(final String name) {
+        if (name.startsWith("/") || name.regionMatches(true, 0, "smb://", 0, 6)) {
+            return encodeName(name);
+        }
+        return encodeRelativePath(name);
+    }
+
+    private static String encodeRelativePath(final String name) {
+        // "./" keeps a ":" in the name from being read as a scheme; "URL:" is only understood by some java.net.URL versions
+        return "./" + encodeName(name);
+    }
+
+    private static String encodeName(String name) {
         // workaround fix
         if (name == null) {
             return null;
@@ -550,8 +567,7 @@ public class SmbFile extends URLConnection implements SmbResource, SmbConstants 
             }
             name = name.replaceAll(" +$", suffix.toString());
         }
-        // "./" keeps a ":" in the name from being read as a scheme; "URL:" is only understood by some java.net.URL versions
-        return "./" + name.replace("?", "%3f");
+        return name.replace("?", "%3f");
     }
 
     /**
