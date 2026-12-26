@@ -131,6 +131,12 @@ public class Smb2IoctlResponse extends ServerMessageBlock2Response {
         return this.inputData;
     }
 
+    // MS-SMB2 3.2.5.14.12: an unsigned answer to the negotiate validation ends the connection
+    @Override
+    protected boolean isSignatureMandatory() {
+        return this.ctlCode == Smb2IoctlRequest.FSCTL_VALIDATE_NEGOTIATE_INFO;
+    }
+
     /**
      * {@inheritDoc}
      *

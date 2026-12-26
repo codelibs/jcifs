@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dialect: [SMB202, SMB210, SMB300, SMB311]
+        dialect: [SMB202, SMB210, SMB300, SMB302, SMB311]
 
     steps:
     - uses: actions/checkout@v4

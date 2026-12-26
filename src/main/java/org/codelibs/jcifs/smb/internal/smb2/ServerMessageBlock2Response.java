@@ -142,6 +142,14 @@ public abstract class ServerMessageBlock2Response extends ServerMessageBlock2 im
     }
 
     /**
+     * Whether the answer to this request has to be signed even when it reports an error a server may otherwise send
+     * without a signature.
+     */
+    protected boolean isSignatureMandatory() {
+        return false;
+    }
+
+    /**
      * Whether the server is not expected to have signed this reply. None of the cases accepted here lets a request
      * succeed. Samba's client accepts the same error statuses.
      */
@@ -158,7 +166,8 @@ public abstract class ServerMessageBlock2Response extends ServerMessageBlock2 im
         // request had it. Only where the reply is decoded as an error: for some IOCTLs INVALID_PARAMETER carries data.
         case NtStatus.NT_STATUS_NETWORK_NAME_DELETED, STATUS_FILE_CLOSED, NtStatus.NT_STATUS_INVALID_PARAMETER -> {
             final byte[] signature = Arrays.copyOfRange(buffer, start + SIGNATURE_OFFSET, start + SIGNATURE_OFFSET + 16);
-            yield isErrorResponseStatus() && (Arrays.equals(signature, new byte[16]) || Arrays.equals(signature, this.requestSignature));
+            yield !isSignatureMandatory() && isErrorResponseStatus()
+                    && (Arrays.equals(signature, new byte[16]) || Arrays.equals(signature, this.requestSignature));
         }
         default -> false;
         };

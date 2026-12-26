@@ -15,6 +15,8 @@
  */
 package org.codelibs.jcifs.smb.it.env;
 
+import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -25,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -71,6 +74,9 @@ public final class TcpRelay implements AutoCloseable {
 
     /** Set while the next piece of server data is to be altered on its way through. */
     private final AtomicBoolean corruptNextReply = new AtomicBoolean();
+
+    /** Sees, and may alter, each message of connections accepted while it is set. */
+    private volatile BiConsumer<Boolean, byte[]> inspector;
 
     private TcpRelay(final String targetHost, final int targetPort) throws IOException {
         this.targetHost = targetHost;
@@ -166,6 +172,17 @@ public final class TcpRelay implements AutoCloseable {
         this.corruptNextReply.set(true);
     }
 
+    /**
+     * Hands every message of connections made from now on to the given consumer before passing it on. The first
+     * argument says whether the server sent it, the second is the message without its 4 byte session header; what the
+     * consumer leaves in the array is what gets forwarded.
+     *
+     * @param messages the consumer, called from the relay threads
+     */
+    public void inspectMessages(final BiConsumer<Boolean, byte[]> messages) {
+        this.inspector = messages;
+    }
+
     @Override
     public void close() {
         this.closed = true;
@@ -205,6 +222,11 @@ public final class TcpRelay implements AutoCloseable {
             try {
                 final InputStream in = from.getInputStream();
                 final OutputStream out = to.getOutputStream();
+                final BiConsumer<Boolean, byte[]> messages = this.inspector;
+                if (messages != null) {
+                    pumpMessages(new DataInputStream(in), out, carriesReplies, messages);
+                    return;
+                }
                 int read;
                 while ((read = in.read(buffer)) != -1) {
                     if (carriesReplies) {
@@ -227,6 +249,29 @@ public final class TcpRelay implements AutoCloseable {
         }, "smb-it-relay-pump-" + port());
         pumping.setDaemon(true);
         pumping.start();
+    }
+
+    private void pumpMessages(final DataInputStream in, final OutputStream out, final boolean carriesReplies,
+            final BiConsumer<Boolean, byte[]> messages) throws IOException {
+        while (true) {
+            final int header;
+            try {
+                header = in.readInt();
+            } catch (final EOFException e) {
+                return;
+            }
+            final byte[] message = new byte[header & 0xFFFFFF];
+            in.readFully(message);
+            messages.accept(carriesReplies, message);
+            final byte[] framed = new byte[4 + message.length];
+            framed[0] = (byte) (header >>> 24);
+            framed[1] = (byte) (header >>> 16);
+            framed[2] = (byte) (header >>> 8);
+            framed[3] = (byte) header;
+            System.arraycopy(message, 0, framed, 4, message.length);
+            out.write(framed);
+            out.flush();
+        }
     }
 
     /**
