@@ -82,6 +82,7 @@ class SmbTreeValidateNegotiateTest {
     /** The answer to the validation: status, and the output of a successful one. */
     private int status = STATUS_SUCCESS;
     private byte[] output;
+    private int outputOffset = 112;
 
     private static byte[] filled(final int value) {
         final byte[] bytes = new byte[16];
@@ -135,7 +136,7 @@ class SmbTreeValidateNegotiateTest {
 
     private Smb2IoctlResponse answer(final Smb2IoctlRequest request) throws Exception {
         final Smb2IoctlResponse response = request.initResponse(this.context);
-        final byte[] message = this.status == STATUS_SUCCESS ? success(this.output) : error(this.status);
+        final byte[] message = this.status == STATUS_SUCCESS ? success(this.output, this.outputOffset) : error(this.status);
         response.setReadSize(message.length);
         response.decode(message, 0);
         if (this.status != STATUS_SUCCESS) {
@@ -163,14 +164,14 @@ class SmbTreeValidateNegotiateTest {
         return message;
     }
 
-    private static byte[] success(final byte[] output) {
+    private static byte[] success(final byte[] output, final int offset) {
         // Room for a full answer, as in the receive buffer, whatever length is announced
-        final ByteBuffer message = header(64 + 48 + 24, 0x0B, STATUS_SUCCESS);
+        final ByteBuffer message = header(offset + 24, 0x0B, STATUS_SUCCESS);
         message.putShort(64, (short) 49);
         message.putInt(68, Smb2IoctlRequest.FSCTL_VALIDATE_NEGOTIATE_INFO);
-        message.putInt(96, 112); // output offset
+        message.putInt(96, offset); // output offset
         message.putInt(100, output.length);
-        message.position(112);
+        message.position(offset);
         message.put(output);
         return message.array();
     }
@@ -272,6 +273,17 @@ class SmbTreeValidateNegotiateTest {
         };
 
         assertRefused();
+    }
+
+    /** Servers differ in how they pad the output, so it is read from where the reply says it is. */
+    @ParameterizedTest
+    @ValueSource(ints = { 112, 116, 120, 128 })
+    @DisplayName("an answer is read from the offset the server gives, however it pads")
+    void paddedAnswerIsAccepted(final int offset) throws Exception {
+        this.outputOffset = offset;
+
+        assertTrue(connect().isConnected());
+        assertEquals(1, this.validations.size());
     }
 
     @Test
