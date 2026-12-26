@@ -550,7 +550,8 @@ public class SmbFile extends URLConnection implements SmbResource, SmbConstants 
             }
             name = name.replaceAll(" +$", suffix.toString());
         }
-        return "URL:" + name.replace("?", "%3f");
+        // "./" keeps a ":" in the name from being read as a scheme; "URL:" is only understood by some java.net.URL versions
+        return "./" + name.replace("?", "%3f");
     }
 
     /**
