@@ -19,6 +19,9 @@ package org.codelibs.jcifs.smb1;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.net.MalformedURLException;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -89,6 +92,25 @@ class SmbFileChildNameTest {
     @DisplayName("a listed name is never read as the query of the URL")
     void listedNameIsNotAQuery() throws Exception {
         assertNull(listed("x?server=other").getURL().getQuery());
+    }
+
+    @Test
+    @DisplayName("a child of a server URL without a trailing slash has no \"/./\" in its URL")
+    void childOfServerWithoutTrailingSlash() throws Exception {
+        final SmbFile server = new SmbFile("smb1://127.0.0.1", this.auth);
+        final String file = new SmbFile("smb1://127.0.0.1/share/file.txt:stream", this.auth).getPath();
+
+        assertEquals(file, new SmbFile("smb1://127.0.0.1", "share/file.txt:stream", this.auth).getPath());
+        assertEquals(file, new SmbFile(server, "share/file.txt:stream").getPath());
+        assertEquals(new SmbFile("smb1://127.0.0.1/a:b", this.auth).getPath(),
+                new SmbFile(server, "a:b", SmbFile.TYPE_SHARE, 0, 0L, 0L, 0L).getPath());
+    }
+
+    @Test
+    @DisplayName("a null name is rejected as a malformed URL")
+    void nullName() {
+        assertThrows(MalformedURLException.class, () -> new SmbFile(this.dir, (String) null));
+        assertThrows(MalformedURLException.class, () -> new SmbFile(DIR, (String) null));
     }
 
     @Test

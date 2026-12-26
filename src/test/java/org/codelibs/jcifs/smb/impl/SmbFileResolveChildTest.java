@@ -126,18 +126,18 @@ class SmbFileResolveChildTest {
     @Test
     @DisplayName("a child of a server URL without a trailing slash has no \"/./\" in its URL")
     void testChildOfServerWithoutTrailingSlash() throws Exception {
-        try (SmbFile server = new SmbFile("smb://host", context());
+        try (SmbFile server = new SmbFile("smb://127.0.0.1", context());
                 SmbFile resolved = (SmbFile) server.resolve("public/");
                 SmbFile listed =
                         new SmbFile(server, "public", true, SmbConstants.TYPE_SHARE, SmbConstants.ATTR_DIRECTORY, 0L, 0L, 0L, 0L, 0L)) {
-            assertEquals("smb://host/public/", resolved.getURL().toString());
-            assertEquals("smb://host/public/", listed.getURL().toString());
+            assertEquals("smb://127.0.0.1/public/", resolved.getURL().toString());
+            assertEquals("smb://127.0.0.1/public/", listed.getURL().toString());
         }
     }
 
     @ParameterizedTest
     @CsvSource({ "smb://host/share/foo/bar/, /share2/zig/zag, smb://host/share2/zig/zag", "smb://host/share/zig/zag, /, smb://host/",
-            "smb://host, /share2/zig, smb://host/share2/zig", "smb://host/share/zig/zag, smb://foo/bar/, smb://foo/bar/",
+            "smb://127.0.0.1, /share2/zig, smb://127.0.0.1/share2/zig", "smb://host/share/zig/zag, smb://foo/bar/, smb://foo/bar/",
             "smb://host/share/zig/zag, SMB://foo/bar/, smb://foo/bar/" })
     @DisplayName("a second argument starting with \"/\" or \"smb://\" is an absolute reference, as documented")
     void testAbsoluteSecondArgument(final String parent, final String name, final String expected) throws Exception {
