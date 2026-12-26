@@ -24,6 +24,8 @@ import org.codelibs.jcifs.smb.SmbConstants;
 import org.codelibs.jcifs.smb.context.SingletonContext;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * Regression tests for issue #83: a child resolved below a resource that does not carry a trailing slash was glued to
@@ -118,6 +120,39 @@ class SmbFileResolveChildTest {
                 SmbFile listed = new SmbFile(dir, "url:c", true, SmbConstants.TYPE_FILESYSTEM, 0, 0L, 0L, 0L, 0L, 0L)) {
             assertEquals("smb://host/testshare/dir/a:b.jpg", resolved.getURL().toString());
             assertEquals("smb://host/testshare/dir/url:c", listed.getURL().toString());
+        }
+    }
+
+    @Test
+    @DisplayName("a child of a server URL without a trailing slash has no \"/./\" in its URL")
+    void testChildOfServerWithoutTrailingSlash() throws Exception {
+        try (SmbFile server = new SmbFile("smb://host", context());
+                SmbFile resolved = (SmbFile) server.resolve("public/");
+                SmbFile listed =
+                        new SmbFile(server, "public", true, SmbConstants.TYPE_SHARE, SmbConstants.ATTR_DIRECTORY, 0L, 0L, 0L, 0L, 0L)) {
+            assertEquals("smb://host/public/", resolved.getURL().toString());
+            assertEquals("smb://host/public/", listed.getURL().toString());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "smb://host/share/foo/bar/, /share2/zig/zag, smb://host/share2/zig/zag", "smb://host/share/zig/zag, /, smb://host/",
+            "smb://host, /share2/zig, smb://host/share2/zig", "smb://host/share/zig/zag, smb://foo/bar/, smb://foo/bar/",
+            "smb://host/share/zig/zag, SMB://foo/bar/, smb://foo/bar/" })
+    @DisplayName("a second argument starting with \"/\" or \"smb://\" is an absolute reference, as documented")
+    void testAbsoluteSecondArgument(final String parent, final String name, final String expected) throws Exception {
+        try (SmbFile dir = new SmbFile(parent, context()); SmbFile file = new SmbFile(dir, name)) {
+            assertEquals(expected, file.getURL().toString());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "//other/share", "smb://other/share" })
+    @DisplayName("a name from a directory listing never moves the child to another server")
+    void testListedNameKeepsServer(final String name) throws Exception {
+        try (SmbFile dir = new SmbFile("smb://host/testshare/dir/", context());
+                SmbFile listed = new SmbFile(dir, name, true, SmbConstants.TYPE_FILESYSTEM, 0, 0L, 0L, 0L, 0L, 0L)) {
+            assertEquals("host", listed.getURL().getHost());
         }
     }
 }
