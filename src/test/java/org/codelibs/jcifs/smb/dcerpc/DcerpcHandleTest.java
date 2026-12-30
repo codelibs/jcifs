@@ -17,12 +17,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 import org.codelibs.jcifs.smb.BufferCache;
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.CIFSException;
+import org.codelibs.jcifs.smb.dcerpc.msrpc.MsrpcShareEnum;
 import org.codelibs.jcifs.smb.dcerpc.ndr.NdrBuffer;
 import org.codelibs.jcifs.smb.dcerpc.ndr.NdrException;
+import org.codelibs.jcifs.smb.util.Encdec;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -405,6 +410,57 @@ class DcerpcHandleTest {
             // Then: Should return positive values
             assertTrue(maxRecv > 0);
             assertTrue(maxXmit > 0);
+        }
+    }
+
+    @Test
+    void shareEnumerationHintExcludesTheHeaderAtAnyBufferOffset() throws IOException {
+        for (final int start : new int[] { 0, 32 }) {
+            final byte[] data = new byte[start + 100];
+            final NdrBuffer buffer = new NdrBuffer(data, start);
+            new MsrpcShareEnum("192.168.1.254").encode(buffer);
+            assertEquals(start + 100, buffer.getIndex());
+            assertEquals(100, Encdec.dec_uint16le(data, start + 8));
+            assertEquals(76, Encdec.dec_uint32le(data, start + 16));
+        }
+    }
+
+    @Test
+    void eachFragmentAdvertisesTheRemainingStubLength() throws IOException {
+        when(mockBufferCache.getBuffer()).thenAnswer(call -> new byte[16384]);
+        final List<byte[]> fragments = new ArrayList<>();
+        try (TestDcerpcHandle pipe = new TestDcerpcHandle(mockContext) {
+            @Override
+            public void bind() {
+                // Already bound.
+            }
+
+            @Override
+            protected void doSendFragment(final byte[] buf, final int off, final int length) {
+                fragments.add(Arrays.copyOfRange(buf, off, off + length));
+            }
+
+            @Override
+            protected int doSendReceiveFragment(final byte[] buf, final int off, final int length, final byte[] response) {
+                doSendFragment(buf, off, length);
+                // Return an empty share enumeration in a single response fragment.
+                System.arraycopy(buf, off, response, 0, 16);
+                response[2] = RPC_PT_RESPONSE;
+                response[3] = DCERPC_FIRST_FRAG | DCERPC_LAST_FRAG;
+                Encdec.enc_uint16le((short) 48, response, 8);
+                Encdec.enc_uint32le(24, response, 16);
+                return 48;
+            }
+        }) {
+            pipe.sendrecv(new MsrpcShareEnum("a".repeat(5000)));
+        }
+        assertEquals(3, fragments.size());
+        int remaining = 0;
+        for (int i = fragments.size() - 1; i >= 0; i--) {
+            final byte[] fragment = fragments.get(i);
+            assertEquals(fragment.length, Encdec.dec_uint16le(fragment, 8));
+            remaining += fragment.length - 24;
+            assertEquals(remaining, Encdec.dec_uint32le(fragment, 16), "alloc_hint in fragment " + i);
         }
     }
 }
