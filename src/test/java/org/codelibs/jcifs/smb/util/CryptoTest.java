@@ -4,19 +4,31 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Field;
 import java.security.MessageDigest;
+import java.security.Provider;
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 import org.codelibs.jcifs.smb.BaseTest;
+import org.codelibs.jcifs.smb.CIFSUnsupportedCryptoException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -24,6 +36,7 @@ import org.junit.jupiter.params.provider.ValueSource;
  * Test class for Crypto utility functionality
  */
 @DisplayName("Crypto Utility Tests")
+@Isolated
 class CryptoTest extends BaseTest {
 
     @Test
@@ -234,5 +247,37 @@ class CryptoTest extends BaseTest {
         assertNotNull(decrypted);
         assertArrayEquals(plaintext, decrypted);
         assertNotEquals(new String(plaintext), new String(encrypted));
+    }
+
+    @Test
+    void concurrentFirstUsePublishesOneProvider() throws Exception {
+        final Field field = Crypto.class.getDeclaredField("provider");
+        field.setAccessible(true);
+        final Object previous = field.get(null);
+        final int count = 8;
+        final CyclicBarrier start = new CyclicBarrier(count);
+        final ExecutorService workers = Executors.newFixedThreadPool(count);
+        try {
+            field.set(null, null);
+            final List<Future<Provider>> results = new ArrayList<>();
+            for (int i = 0; i < count; i++) {
+                results.add(workers.submit(() -> {
+                    start.await(5, TimeUnit.SECONDS);
+                    return Crypto.getProvider();
+                }));
+            }
+            final Provider provider = results.get(0).get(10, TimeUnit.SECONDS);
+            for (final Future<Provider> result : results) {
+                assertSame(provider, result.get(10, TimeUnit.SECONDS));
+            }
+            assertThrows(CIFSUnsupportedCryptoException.class, () -> Crypto.initProvider(provider));
+        } finally {
+            workers.shutdownNow();
+            try {
+                assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS));
+            } finally {
+                field.set(null, previous);
+            }
+        }
     }
 }
