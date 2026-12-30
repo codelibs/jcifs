@@ -689,7 +689,8 @@ public interface Configuration {
     /**
      * Gets the maximum buffer size for IO operations
      *
-     * @return the maximum size of IO buffers, limits the maximum message size
+     * @return the size of the pooled IO buffers; an SMB2 message larger than this, up to the negotiated transfer
+     *         size plus its headers, uses a temporary buffer
      */
     int getMaximumBufferSize();
 

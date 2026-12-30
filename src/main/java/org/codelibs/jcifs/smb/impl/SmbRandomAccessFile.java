@@ -285,6 +285,8 @@ public class SmbRandomAccessFile implements SmbRandomAccess {
                         log.debug("Reached end of file", e);
                         n = -1;
                     }
+                    // the transport may have shortened the request to fit the credit window
+                    r = request.getReadLength();
                 } else {
                     final SmbComReadAndX request = new SmbComReadAndX(th.getConfig(), fh.getFid(), this.fp, r, null);
                     if (this.largeReadX) {
@@ -368,6 +370,7 @@ public class SmbRandomAccessFile implements SmbRandomAccess {
                 if (th.isSMB2()) {
                     final Smb2WriteRequest request = new Smb2WriteRequest(th.getConfig(), fh.getFileId());
                     request.setOffset(this.fp);
+                    request.setAllowCreditAdjustment(this.file.getType() == SmbConstants.TYPE_FILESYSTEM);
                     request.setRemainingBytes(len - w);
                     request.setData(b, off, w);
                     final Smb2WriteResponse resp = th.send(request, RequestParam.NO_RETRY);

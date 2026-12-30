@@ -19,6 +19,7 @@ package org.codelibs.jcifs.smb.internal.smb2.io;
 
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.Configuration;
+import org.codelibs.jcifs.smb.internal.smb2.CreditAdjustableRequest;
 import org.codelibs.jcifs.smb.internal.smb2.RequestWithFileId;
 import org.codelibs.jcifs.smb.internal.smb2.ServerMessageBlock2Request;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2Constants;
@@ -32,7 +33,7 @@ import org.codelibs.jcifs.smb.internal.util.SMBUtil;
  *
  * @author mbechler
  */
-public class Smb2ReadRequest extends ServerMessageBlock2Request<Smb2ReadResponse> implements RequestWithFileId {
+public class Smb2ReadRequest extends ServerMessageBlock2Request<Smb2ReadResponse> implements RequestWithFileId, CreditAdjustableRequest {
 
     /**
      * Flag to indicate unbuffered read operation
@@ -141,16 +142,20 @@ public class Smb2ReadRequest extends ServerMessageBlock2Request<Smb2ReadResponse
         this.allowCreditAdjustment = allow;
     }
 
-    /** @return whether the read can be shortened without changing its semantics */
+    @Override
     public boolean isCreditAdjustmentAllowed() {
         return this.allowCreditAdjustment && this.minimumCount == 0 && this.channel == SMB2_CHANNEL_NONE
                 && (this.readFlags & ~SMB2_READFLAG_REQUEST_COMPRESSED) == 0;
     }
 
     /**
-     * Apply the reserved credit window before the transport assigns message ids.
-     * @param credits the number of credits reserved for this read
+     * @return the number of bytes this request asks for, which the transport may have reduced while sending it
      */
+    public int getReadLength() {
+        return this.readLength;
+    }
+
+    @Override
     public void limitToCredits(final int credits) {
         final int length = (int) Math.min(this.readLength, (long) credits * CREDIT_PAYLOAD_UNIT);
         this.remainingBytes += this.readLength - length;

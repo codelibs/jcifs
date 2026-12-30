@@ -280,7 +280,7 @@ protocol test suite, not from an observed exchange.
 | Maximum write size | **1048576 bytes** on SMB 2.1 and later, **64904** on SMB 2.0.2 | As above. |
 | `SMB2_GLOBAL_CAP_LARGE_MTU` | Supported | Advertised whenever the configured dialect ceiling reaches SMB 2.1, and negotiated when the server also offers it. The transfer sizes hang off this capability rather than off the size the server advertises, because a server offers a large size either way: Samba 4.21 offers 8 MiB for read, write and transact even to a client that never asked for multi-credit, and using it without the capability would spend credits the connection never had. |
 | `creditCharge` on outgoing requests | Supported | A read or write charges one credit per 64 KiB it spans (MS-SMB2 3.2.4.1.2), counting the payload it sends for a write and the payload it expects back for a read. The charge is only put on the wire once multi-credit is negotiated - the field is reserved before SMB 2.1 - and a request consumes that many message ids (MS-SMB2 3.2.4.1.3), not one. |
-| Credit accounting | Supported | Per connection. |
+| Credit accounting | Supported | Per connection. A file read or write whose full charge is not available is shortened to the credits at hand, at least one, and the stream or random access file carries on with the rest. Named pipes are not shortened. |
 | Connection pooling | Supported | See below. |
 
 The read and write ceilings follow from `jcifs.client.maxTransferSize` (default
