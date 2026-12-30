@@ -19,6 +19,8 @@
 
 package org.codelibs.jcifs.smb.netbios;
 
+import java.util.Locale;
+
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.NetbiosName;
 import org.codelibs.jcifs.smb.util.Hexdump;
@@ -93,7 +95,7 @@ public class Name implements NetbiosName {
         if (name.length() > 15) {
             name = name.substring(0, 15);
         }
-        this.name = name.toUpperCase();
+        this.name = name.toUpperCase(Locale.ROOT);
         this.hexCode = hexCode;
         this.scope = scope != null && scope.length() > 0 ? scope : cfg.getNetbiosScope();
         this.srcHashCode = 0;

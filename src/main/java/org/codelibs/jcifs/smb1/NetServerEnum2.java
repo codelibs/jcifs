@@ -20,6 +20,7 @@
 package org.codelibs.jcifs.smb1;
 
 import java.io.UnsupportedEncodingException;
+import java.util.Locale;
 
 class NetServerEnum2 extends SmbComTransaction {
 
@@ -78,9 +79,9 @@ class NetServerEnum2 extends SmbComTransaction {
         dstIndex += 2;
         writeInt4(serverTypes, dst, dstIndex);
         dstIndex += 4;
-        dstIndex += writeString(domain.toUpperCase(), dst, dstIndex, false);
+        dstIndex += writeString(domain.toUpperCase(Locale.ROOT), dst, dstIndex, false);
         if (which == 1) {
-            dstIndex += writeString(lastName.toUpperCase(), dst, dstIndex, false);
+            dstIndex += writeString(lastName.toUpperCase(Locale.ROOT), dst, dstIndex, false);
         }
 
         return dstIndex - start;

@@ -19,6 +19,7 @@
 package org.codelibs.jcifs.smb.internal.smb1.com;
 
 import java.security.GeneralSecurityException;
+import java.util.Locale;
 
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.Configuration;
@@ -67,9 +68,9 @@ public class SmbComSessionSetupAndX extends AndXServerMessageBlock {
                     if (a.isGuest()) {
                         this.accountName = a.getUsername();
                         if (this.isUseUnicode()) {
-                            this.accountName = this.accountName.toUpperCase();
+                            this.accountName = this.accountName.toUpperCase(Locale.ROOT);
                         }
-                        this.primaryDomain = a.getUserDomain() != null ? a.getUserDomain().toUpperCase() : "?";
+                        this.primaryDomain = a.getUserDomain() != null ? a.getUserDomain().toUpperCase(Locale.ROOT) : "?";
                     } else {
                         this.accountName = "";
                         this.primaryDomain = "";
@@ -83,9 +84,9 @@ public class SmbComSessionSetupAndX extends AndXServerMessageBlock {
                     }
                     this.accountName = a.getUsername();
                     if (this.isUseUnicode()) {
-                        this.accountName = this.accountName.toUpperCase();
+                        this.accountName = this.accountName.toUpperCase(Locale.ROOT);
                     }
-                    this.primaryDomain = a.getUserDomain() != null ? a.getUserDomain().toUpperCase() : "?";
+                    this.primaryDomain = a.getUserDomain() != null ? a.getUserDomain().toUpperCase(Locale.ROOT) : "?";
                     if (server.encryptedPasswords) {
                         this.lmHash = a.getAnsiHash(tc, server.encryptionKey);
                         this.ntHash = a.getUnicodeHash(tc, server.encryptionKey);
@@ -121,9 +122,9 @@ public class SmbComSessionSetupAndX extends AndXServerMessageBlock {
             if (!a.isAnonymous()) {
                 this.accountName = a.getUsername();
                 if (this.isUseUnicode()) {
-                    this.accountName = this.accountName.toUpperCase();
+                    this.accountName = this.accountName.toUpperCase(Locale.ROOT);
                 }
-                this.primaryDomain = a.getUserDomain() != null ? a.getUserDomain().toUpperCase() : "?";
+                this.primaryDomain = a.getUserDomain() != null ? a.getUserDomain().toUpperCase(Locale.ROOT) : "?";
             } else {
                 this.accountName = "";
                 this.primaryDomain = "";

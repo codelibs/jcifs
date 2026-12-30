@@ -27,6 +27,7 @@ import java.util.Enumeration;
 import java.util.GregorianCalendar;
 import java.util.LinkedList;
 import java.util.ListIterator;
+import java.util.Locale;
 
 import org.codelibs.jcifs.smb1.Config;
 import org.codelibs.jcifs.smb1.DfsReferral;
@@ -550,7 +551,7 @@ public class NetworkExplorer extends HttpServlet {
             int i;
             server = parseServerAndShare(pathInfo);
             if (server != null && (i = server.indexOf('/')) > 0) {
-                server = server.substring(0, i).toLowerCase();
+                server = server.substring(0, i).toLowerCase(Locale.ROOT);
                 possibleWorkgroup = false;
             }
         }

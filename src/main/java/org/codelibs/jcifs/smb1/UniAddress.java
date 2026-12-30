@@ -21,6 +21,7 @@ package org.codelibs.jcifs.smb1;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.util.Locale;
 import java.util.StringTokenizer;
 
 import org.codelibs.jcifs.smb1.netbios.Lmhosts;
@@ -427,11 +428,11 @@ public class UniAddress {
         } else {
             final int i = calledName.indexOf('.');
             if (i > 1 && i < 15) {
-                calledName = calledName.substring(0, i).toUpperCase();
+                calledName = calledName.substring(0, i).toUpperCase(Locale.ROOT);
             } else if (calledName.length() > 15) {
                 calledName = NbtAddress.SMBSERVER_NAME;
             } else {
-                calledName = calledName.toUpperCase();
+                calledName = calledName.toUpperCase(Locale.ROOT);
             }
         }
 

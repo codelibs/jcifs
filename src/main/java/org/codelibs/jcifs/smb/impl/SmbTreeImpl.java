@@ -24,6 +24,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -105,7 +106,7 @@ class SmbTreeImpl implements SmbTreeInternal {
 
     SmbTreeImpl(final SmbSessionImpl session, final String share, final String service) {
         this.session = session.acquire();
-        this.share = session.getConfig().isPreserveShareCase() ? share : share.toUpperCase();
+        this.share = session.getConfig().isPreserveShareCase() ? share : share.toUpperCase(Locale.ROOT);
         if (service != null && !service.startsWith("??")) {
             this.service = service;
         }

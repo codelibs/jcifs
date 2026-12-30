@@ -19,9 +19,12 @@ package org.codelibs.jcifs.smb.internal.smb1.com;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.Properties;
 
 import org.codelibs.jcifs.smb.CIFSContext;
@@ -32,6 +35,8 @@ import org.codelibs.jcifs.smb.impl.NtlmPasswordAuthentication;
 import org.codelibs.jcifs.smb.impl.NtlmPasswordAuthenticator;
 import org.codelibs.jcifs.smb.impl.SmbException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -52,14 +57,15 @@ class SmbComSessionSetupNamesTest {
         return new NtlmPasswordAuthentication("DOMAIN", user, new byte[8], new byte[length], new byte[length]);
     }
 
-    private static void setup(final CIFSContext context, final boolean encrypted, final Object credentials) throws Exception {
+    private static SmbComSessionSetupAndX setup(final CIFSContext context, final boolean encrypted, final Object credentials)
+            throws Exception {
         final SmbComNegotiateResponse negotiated = mock(SmbComNegotiateResponse.class);
         final ServerData server = new ServerData();
         server.security = SmbConstants.SECURITY_USER;
         server.encryptedPasswords = encrypted;
         server.encryptionKey = new byte[8];
         when(negotiated.getServerData()).thenReturn(server);
-        new SmbComSessionSetupAndX(context, negotiated, null, credentials);
+        return new SmbComSessionSetupAndX(context, negotiated, null, credentials);
     }
 
     @ParameterizedTest
@@ -114,5 +120,20 @@ class SmbComSessionSetupNamesTest {
 
         assertDoesNotThrow(() -> setup(context, false, new NtlmPasswordAuthenticator("DOMAIN", "alice", "secret")));
         assertDoesNotThrow(() -> setup(context, false, new NtlmPasswordAuthentication(context, "DOMAIN", "alice", "secret")));
+    }
+
+    @Test
+    @ResourceLock(Resources.LOCALE)
+    void domainIsUppercasedWhateverTheDefaultLocale() throws Exception {
+        final Locale previous = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            final byte[] bytes = new byte[512];
+            setup(context(true), true, new NtlmPasswordAuthenticator("domain", "bob", "secret")).writeBytesWireFormat(bytes, 0);
+
+            assertTrue(new String(bytes, StandardCharsets.ISO_8859_1).contains("DOMAIN"));
+        } finally {
+            Locale.setDefault(previous);
+        }
     }
 }

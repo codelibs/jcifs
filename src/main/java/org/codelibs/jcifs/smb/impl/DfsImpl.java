@@ -121,7 +121,7 @@ public class DfsImpl implements DfsResolver {
                     final DfsReferralDataInternal start = initial.unwrap(DfsReferralDataInternal.class);
                     DfsReferralDataInternal dr = start;
                     do {
-                        final String domain = dr.getServer().toLowerCase();
+                        final String domain = dr.getServer().toLowerCase(Locale.ROOT);
                         entry.map.put(domain, new HashMap<>());
                         if (log.isTraceEnabled()) {
                             log.trace("Inserting cache entry for domain " + domain + ": " + dr);
@@ -339,7 +339,7 @@ public class DfsImpl implements DfsResolver {
             return null;
         }
 
-        domain = domain.toLowerCase();
+        domain = domain.toLowerCase(Locale.ROOT);
 
         if (log.isTraceEnabled()) {
             log.trace(String.format("Resolving \\%s\\%s%s", domain, root, path != null ? path : ""));
@@ -357,7 +357,7 @@ public class DfsImpl implements DfsResolver {
                     dumpReferralCache(domains);
                 }
 
-                root = root.toLowerCase();
+                root = root.toLowerCase(Locale.ROOT);
                 /*
                  * domain-based DFS root shares to links for each
                  */

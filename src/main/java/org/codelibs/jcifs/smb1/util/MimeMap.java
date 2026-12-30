@@ -20,6 +20,7 @@ package org.codelibs.jcifs.smb1.util;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Locale;
 
 /**
  * MIME type mapping utility for file extensions.
@@ -85,7 +86,7 @@ public class MimeMap {
         byte ch;
         final byte[] type = new byte[128];
         final byte[] buf = new byte[16];
-        final byte[] ext = extension.toLowerCase().getBytes("ASCII");
+        final byte[] ext = extension.toLowerCase(Locale.ROOT).getBytes("ASCII");
 
         state = ST_START;
         t = x = i = 0;
