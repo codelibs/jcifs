@@ -133,8 +133,8 @@ public class SmbRandomAccessFile implements SmbRandomAccess {
 
             if (th.hasCapability(SmbConstants.CAP_LARGE_READX)) {
                 this.largeReadX = true;
-                this.readSize =
-                        Math.min(th.getConfig().getReceiveBufferSize() - 70, th.areSignaturesActive() ? 0xFFFF - 70 : 0xFFFFFF - 70);
+                // The SMB1 decoder uses 16-bit frame and data lengths even for unsigned replies.
+                this.readSize = Math.min(th.getConfig().getReceiveBufferSize() - 70, 0xFFFF - 70);
             }
 
             // there seems to be a bug with some servers that causes corruption if using signatures + CAP_LARGE_WRITE
