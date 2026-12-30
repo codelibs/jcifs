@@ -165,6 +165,13 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
 
     private final Semaphore credits = new Semaphore(1, true);
 
+    // A caller can stop waiting before or during a receive. Track the wire ids independently
+    // of the caller's response objects, without retaining its buffers after an interrupt.
+    private record PendingCredit(SMBSigningDigest digest, boolean encrypted) {
+    }
+
+    private final Map<Long, PendingCredit> pendingCredits = new ConcurrentHashMap<>();
+
     private final int desiredCredits = 512;
 
     private volatile byte[] preauthIntegrityHash = new byte[64];
@@ -866,6 +873,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
             // Cleared only here: the tree-disconnect and logoff above still have to resolve their session in
             // order to encrypt themselves on an encrypted session.
             this.sessionsById.clear();
+            this.pendingCredits.clear();
             this.socket = null;
             this.digest = null;
             this.tconHostName = null;
@@ -1127,64 +1135,25 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
             }
             curHead.setRequestCredits(reqCredits);
 
-            final CommonServerMessageBlockRequest thisReq = curHead;
-            try {
-                CommonServerMessageBlockResponse resp = thisReq.getResponse();
-                if (log.isTraceEnabled()) {
-                    log.trace("Sending " + thisReq);
-                }
-                resp = super.sendrecv(curHead, resp, params);
-
-                if (!checkStatus(curHead, resp)) {
-                    if (log.isDebugEnabled()) {
-                        log.debug("Breaking on error " + resp);
-                    }
-                    break;
-                }
-
-                if (nextHead != null) {
-                    // prepare remaining
-                    // (e.g. set session/tree/fileid returned by the previous requests)
-                    resp.prepare(nextHead);
-                }
-                curHead = nextHead;
-            } finally {
-                CommonServerMessageBlockRequest curReq = thisReq;
-                int grantedCredits = 0;
-                // if
-                while (curReq != null) {
-                    if (curReq.isResponseAsync()) {
-                        log.trace("Async");
-                        break;
-                    }
-
-                    final CommonServerMessageBlockResponse resp = curReq.getResponse();
-
-                    if (resp == null) {
-                        log.warn("Response not properly set up for" + curReq);
-                    } else if (resp.isReceived()) {
-                        grantedCredits += resp.getGrantedCredits();
-                    }
-                    final CommonServerMessageBlockRequest next = curReq.getNext();
-                    if (next == null) {
-                        break;
-                    }
-                    curReq = next;
-                }
-                if (!isDisconnected() && !curReq.isResponseAsync() && curReq.getResponse() != null && !curReq.getResponse().isAsync()
-                        && !curReq.getResponse().isError() && grantedCredits == 0) {
-                    if (this.credits.availablePermits() > 0 || n > 0) {
-                        log.debug("Server " + this + " returned zero credits for " + curReq);
-                    } else {
-                        log.warn("Server " + this + " took away all our credits");
-                    }
-                } else if (!isDisconnected() && !curReq.isResponseAsync()) {
-                    if (log.isTraceEnabled()) {
-                        log.trace("Adding credits " + grantedCredits);
-                    }
-                    this.credits.release(grantedCredits);
-                }
+            CommonServerMessageBlockResponse resp = curHead.getResponse();
+            if (log.isTraceEnabled()) {
+                log.trace("Sending " + curHead);
             }
+            resp = super.sendrecv(curHead, resp, params);
+
+            if (!checkStatus(curHead, resp)) {
+                if (log.isDebugEnabled()) {
+                    log.debug("Breaking on error " + resp);
+                }
+                break;
+            }
+
+            if (nextHead != null) {
+                // prepare remaining
+                // (e.g. set session/tree/fileid returned by the previous requests)
+                resp.prepare(nextHead);
+            }
+            curHead = nextHead;
         }
 
         if (!response.isReceived()) {
@@ -1283,7 +1252,6 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
         synchronized (resp) {
             if (resp.isAsync() && !resp.isAsyncHandled() && resp.getStatus() == NtStatus.NT_STATUS_PENDING && resp.getAsyncId() != 0) {
                 resp.setAsyncHandled(true);
-                final boolean first = !req.isAsync();
                 req.setAsyncId(resp.getAsyncId());
                 final Long exp = resp.getExpiration();
                 if (exp != null) {
@@ -1293,13 +1261,6 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                     log.debug("Have intermediate reply " + response);
                 }
 
-                if (first) {
-                    final int credit = resp.getCredit();
-                    if (log.isDebugEnabled()) {
-                        log.debug("Credit from intermediate " + credit);
-                    }
-                    this.credits.release(credit);
-                }
                 return true;
             }
         }
@@ -1773,7 +1734,107 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 return;
             }
             log.warn("Skipping message {}", key);
-            skipMessageBytes(size - headerSize);
+            if (this.smb2 && this.pendingCredits.containsKey(key)) {
+                skipSmb2Reply(size);
+            } else {
+                skipMessageBytes(size - headerSize);
+                if (!this.smb2) {
+                    returnCredits(key, 1);
+                }
+            }
+        }
+    }
+
+    @Override
+    protected void unregisterResponse(final Request request, final Response response) {
+        // Transactions do not acquire a permit here. An async request has already
+        // returned its credits with STATUS_PENDING.
+        if (request instanceof SmbComTransaction || !(request instanceof CommonServerMessageBlockRequest smb)
+                || smb.isResponseAsync()) {
+            super.unregisterResponse(request, response);
+            return;
+        }
+        // Pair with received(), which notifies under this same monitor. Publish the
+        // id before removing the mapping so a late reply cannot miss both paths.
+        synchronized (response) {
+            if (response.isReceived()) {
+                this.credits.release(response.getGrantedCredits());
+            } else if (!isDisconnected()) {
+                final PendingCredit pending = response instanceof ServerMessageBlock2Response reply
+                        ? new PendingCredit(reply.getDigest(), reply.isEncryptedReplyRequired()) : new PendingCredit(null, false);
+                this.pendingCredits.put(response.getMid(), pending);
+            }
+            super.unregisterResponse(request, response);
+        }
+    }
+
+    @Override
+    protected void responseReceived(final Response response) {
+        super.responseReceived(response);
+        for (Response part = response; part != null; part = part.getNextResponse()) {
+            if (part instanceof ServerMessageBlock2Response smb && smb.isAsync() && smb.getStatus() == NtStatus.NT_STATUS_PENDING) {
+                // A final reply can overwrite the interim grant before the waiter
+                // wakes. Account for it here, before reading another frame.
+                this.pendingCredits.remove(part.getMid());
+                this.credits.release(part.getGrantedCredits());
+            } else if (part.isReceived() && !this.pendingCredits.isEmpty()) {
+                // The receiver already looked up the response when its caller
+                // stopped waiting. In that case doSkip never sees the reply.
+                returnCredits(part.getMid(), part.getGrantedCredits());
+            }
+        }
+    }
+
+    private void returnCredits(final long mid, final int granted) {
+        if (this.pendingCredits.remove(mid) != null && granted > 0) {
+            this.credits.release(granted);
+        }
+    }
+
+    private void skipSmb2Reply(int remaining) throws IOException {
+        final int header = Smb2Constants.SMB2_HEADER_LENGTH;
+        for (;;) {
+            final int next = Encdec.dec_uint32le(this.sbuf, 4 + 20);
+            if (next != 0 && (next < header || (next & 7) != 0 || next > remaining - header)) {
+                throw new IOException("Invalid compound offset: " + next);
+            }
+            final long mid = Encdec.dec_uint64le(this.sbuf, 4 + 24);
+            final PendingCredit pending = this.pendingCredits.get(mid);
+            final int size = next == 0 ? remaining : next;
+            if (pending != null && pending.encrypted() && !isDispatchingEncrypted()) {
+                throw new IOException("Unencrypted reply to an encrypted request");
+            }
+            final boolean interim = (this.sbuf[4 + 16] & ServerMessageBlock2.SMB2_FLAGS_ASYNC_COMMAND) != 0
+                    && Encdec.dec_uint32le(this.sbuf, 4 + 8) == NtStatus.NT_STATUS_PENDING;
+            if (pending != null && pending.digest() != null && !isDispatchingEncrypted() && !interim) {
+                // A discarded signed reply still changes the credit balance. Verify
+                // the complete command, including any compound padding, first.
+                final var config = getContext().getConfig();
+                if (size > Math.max(config.getMaximumBufferSize(), (long) config.getMaximumTransferSize() + 4096)) {
+                    throw new IOException("Oversized signed SMB2 reply");
+                }
+                final byte[] message = new byte[size];
+                System.arraycopy(this.sbuf, 4, message, 0, header);
+                if (readMessageBytes(message, header, size - header) != size - header) {
+                    throw new EOFException("Truncated signed SMB2 reply");
+                }
+                if (pending.digest().verify(message, 0, size, 0, null)) {
+                    throw new IOException("Invalid signature on discarded SMB2 reply");
+                }
+            } else {
+                skipMessageBytes(size - header);
+            }
+            returnCredits(mid, Encdec.dec_uint16le(this.sbuf, 4 + 14) & 0xFFFF);
+            if (next == 0) {
+                return;
+            }
+            remaining -= next;
+            if (readMessageBytes(this.sbuf, 4, header) != header) {
+                throw new EOFException("Truncated SMB2 compound header");
+            }
+            if (this.sbuf[4] != (byte) 0xFE || this.sbuf[5] != 'S' || this.sbuf[6] != 'M' || this.sbuf[7] != 'B') {
+                throw new IOException("Invalid SMB2 compound header");
+            }
         }
     }
 

@@ -6,14 +6,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Collections;
 
+import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.RuntimeCIFSException;
+import org.codelibs.jcifs.smb.impl.RequestParam;
+import org.codelibs.jcifs.smb.internal.smb2.Smb2EchoResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -296,35 +298,28 @@ class TransportTest {
 
     @ParameterizedTest
     @ValueSource(booleans = { false, true })
-    void interruptedResponseWaitRetiresTheTransport(final boolean failDisconnect) {
-        final IOException failure = new IOException("disconnect failed");
+    void interruptLeavesSharedTransportUsable(final boolean noTimeout) throws IOException {
         final TestableTransport connection = new TestableTransport() {
             @Override
             protected void doSend(final Request request) {
-                Thread.currentThread().interrupt();
-            }
-
-            @Override
-            protected boolean doDisconnect(final boolean hard, final boolean inUse) throws IOException {
-                assertTrue(hard);
-                if (failDisconnect) {
-                    throw failure;
+                if (this.response_map.containsKey(1L)) {
+                    Thread.currentThread().interrupt();
+                } else {
+                    this.response_map.get(2L).received();
                 }
-                return false;
             }
         };
         connection.setState(3);
         final Request request = mock(Request.class);
-        final Response response = mock(Response.class);
-        when(response.getMid()).thenReturn(1L);
+        final Response response = new Smb2EchoResponse(mock(Configuration.class));
         try {
-            final TransportException error =
-                    assertThrows(TransportException.class, () -> connection.sendrecv(request, response, Collections.emptySet()));
-            assertTrue(Thread.currentThread().isInterrupted());
+            final TransportException error = assertThrows(TransportException.class, () -> connection.sendrecv(request, response,
+                    noTimeout ? Collections.singleton(RequestParam.NO_TIMEOUT) : Collections.emptySet()));
             assertTrue(error.getCause() instanceof InterruptedException);
-            assertArrayEquals(failDisconnect ? new Throwable[] { failure } : new Throwable[0], error.getSuppressed());
-            assertTrue(connection.isDisconnected());
+            assertFalse(Thread.currentThread().isInterrupted());
+            assertFalse(connection.isDisconnected());
             assertEquals(0, connection.getResponseMapSize());
+            assertTrue(connection.sendrecv(request, response, Collections.emptySet()).isReceived());
         } finally {
             Thread.interrupted();
         }

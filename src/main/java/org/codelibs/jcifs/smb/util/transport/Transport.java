@@ -275,7 +275,7 @@ public abstract class Transport implements Runnable, AutoCloseable {
                     final Long peekKey = peekKey();
                     if (peekKey == firstKey) {
                         doRecv(response);
-                        response.received();
+                        responseReceived(response);
                         return response;
                     }
                     doSkip(peekKey);
@@ -293,22 +293,13 @@ public abstract class Transport implements Runnable, AutoCloseable {
             }
             throw ioe;
         } catch (final InterruptedException ie) {
-            // The request is already on the wire. Once its response is removed below, a late
-            // reply and any credits it grants would be lost on a still-pooled connection.
-            final TransportException interrupted = new TransportException(ie);
-            try {
-                disconnect(true);
-            } catch (final IOException failure) {
-                interrupted.addSuppressed(failure);
-            } finally {
-                Thread.currentThread().interrupt();
-            }
-            throw interrupted;
+            // Other callers may still be using the same connection.
+            throw new TransportException(ie);
         } finally {
             Response curResp = response;
             Request curReq = request;
             while (curResp != null) {
-                this.response_map.remove(curResp.getMid());
+                unregisterResponse(curReq, curResp);
                 final Request next = curReq.getNext();
                 if (next == null) {
                     break;
@@ -317,6 +308,16 @@ public abstract class Transport implements Runnable, AutoCloseable {
                 curResp = next.getResponse();
             }
         }
+    }
+
+    /** Stops routing replies to a caller that has finished waiting. */
+    protected void unregisterResponse(final Request request, final Response response) {
+        this.response_map.remove(response.getMid());
+    }
+
+    /** Signals completion on the receiver thread, even if the caller has stopped waiting. */
+    protected void responseReceived(final Response response) {
+        response.received();
     }
 
     /**
@@ -510,7 +511,7 @@ public abstract class Transport implements Runnable, AutoCloseable {
                         doSkip(key);
                     } else {
                         doRecv(response);
-                        response.received();
+                        responseReceived(response);
                     }
                 }
             } catch (final Exception ex) {

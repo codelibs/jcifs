@@ -22,12 +22,20 @@ import static org.mockito.Mockito.when;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
+import java.io.IOException;
 import java.lang.reflect.Field;
+import java.util.concurrent.Semaphore;
 
 import org.codelibs.jcifs.smb.Address;
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.Credentials;
+import org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndX;
+import org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndXResponse;
+import org.codelibs.jcifs.smb.internal.smb2.Smb2Constants;
+import org.codelibs.jcifs.smb.internal.smb2.Smb2EchoRequest;
+import org.codelibs.jcifs.smb.internal.smb2.Smb2EchoResponse;
+import org.codelibs.jcifs.smb.internal.smb2.Smb2SigningDigest;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2WriteRequest;
 import org.codelibs.jcifs.smb.util.Encdec;
 import org.junit.jupiter.api.BeforeEach;
@@ -81,7 +89,12 @@ class SmbTransportFramingTest {
         // maximum buffer size changes.
         when(this.cifsContext.getBufferCache()).thenReturn(new BufferCacheImpl(4, 131072));
 
-        this.transport = new SmbTransportImpl(this.cifsContext, this.address, 445, null, 0, false);
+        this.transport = new SmbTransportImpl(this.cifsContext, this.address, 445, null, 0, false) {
+            @Override
+            public boolean isDisconnected() {
+                return false;
+            }
+        };
         this.written = new ByteArrayOutputStream();
         set("out", this.written);
         set("smb2", Boolean.TRUE);
@@ -139,6 +152,131 @@ class SmbTransportFramingTest {
         this.transport.doSkip(10L);
         assertEquals(84, input.available());
         assertEquals(11L, this.transport.peekKey());
+    }
+
+    private Semaphore permits() throws Exception {
+        final Field credits = SmbTransportImpl.class.getDeclaredField("credits");
+        credits.setAccessible(true);
+        final Semaphore permits = (Semaphore) credits.get(this.transport);
+        permits.drainPermits();
+        return permits;
+    }
+
+    private Smb2EchoResponse stopWaiting(final int mid) {
+        final Smb2EchoResponse response = new Smb2EchoResponse(this.configuration);
+        response.setMid(mid);
+        this.transport.unregisterResponse(new Smb2EchoRequest(this.configuration), response);
+        return response;
+    }
+
+    private void skip(final byte[] frame) throws Exception {
+        set("in", new ByteArrayInputStream(frame));
+        this.transport.doSkip(this.transport.peekKey());
+    }
+
+    @Test
+    void discardedReplyMustStillBeSignedWhenRequired() throws Exception {
+        final Semaphore permits = permits();
+        final Smb2EchoResponse response = new Smb2EchoResponse(this.configuration);
+        response.setMid(10);
+        final Smb2SigningDigest digest = new Smb2SigningDigest(new byte[16], Smb2Constants.SMB2_DIALECT_0210, null);
+        response.setDigest(digest);
+        this.transport.unregisterResponse(new Smb2EchoRequest(this.configuration), response);
+        final byte[] reply = frame(80, 10, true);
+        Encdec.enc_uint16le((short) 4, reply, 4 + 14);
+        assertThrows(IOException.class, () -> skip(reply));
+        assertEquals(0, permits.availablePermits());
+        digest.sign(reply, 4, 80, null, null);
+        skip(reply);
+        assertEquals(4, permits.availablePermits());
+    }
+
+    @Test
+    void cleartextReplyCannotGrantCreditsForEncryptedRequest() throws Exception {
+        final Semaphore permits = permits();
+        final Smb2EchoResponse response = new Smb2EchoResponse(this.configuration);
+        response.setMid(10);
+        response.setEncryptedReplyRequired(true);
+        this.transport.unregisterResponse(new Smb2EchoRequest(this.configuration), response);
+        final byte[] reply = frame(80, 10, true);
+        Encdec.enc_uint16le((short) 4, reply, 4 + 14);
+        assertThrows(IOException.class, () -> skip(reply));
+        assertEquals(0, permits.availablePermits());
+    }
+
+    @Test
+    void lateCompoundReturnsEachGrantOnce() throws Exception {
+        final Semaphore permits = permits();
+        stopWaiting(10);
+        stopWaiting(11);
+        final byte[] compound = frame(152, 10, true);
+        Encdec.enc_uint16le((short) 0x8001, compound, 4 + 14);
+        Encdec.enc_uint32le(72, compound, 4 + 20);
+        System.arraycopy(frame(80, 11, true), 4, compound, 4 + 72, 80);
+        Encdec.enc_uint16le((short) 3, compound, 4 + 72 + 14);
+        skip(compound);
+        assertEquals(0x8001 + 3, permits.availablePermits());
+        skip(compound);
+        assertEquals(0x8001 + 3, permits.availablePermits());
+    }
+
+    @Test
+    void inFlightReplyAndDuplicateReturnOneGrant() throws Exception {
+        final Semaphore permits = permits();
+        final Smb2EchoResponse response = stopWaiting(10);
+        response.setCredit(4);
+        this.transport.responseReceived(response);
+        assertEquals(4, permits.availablePermits());
+        final byte[] duplicate = frame(80, 10, true);
+        Encdec.enc_uint16le((short) 4, duplicate, 4 + 14);
+        skip(duplicate);
+        assertEquals(4, permits.availablePermits());
+    }
+
+    @Test
+    void interimGrantSurvivesFinalReplyBeforeWaiterWakes() throws Exception {
+        final Semaphore permits = permits();
+        final Smb2EchoResponse response = new Smb2EchoResponse(this.configuration);
+        final byte[] pending = frame(72, 10, true);
+        Encdec.enc_uint32le(NtStatus.NT_STATUS_PENDING, pending, 4 + 8);
+        Encdec.enc_uint16le((short) 5, pending, 4 + 14);
+        Encdec.enc_uint32le(3, pending, 4 + 16); // server to client, async
+        Encdec.enc_uint64le(42, pending, 4 + 32);
+        pending[4 + 64] = 9; // error response structure size
+        response.decode(pending, 4);
+        this.transport.responseReceived(response);
+        assertEquals(5, permits.availablePermits());
+
+        final byte[] complete = frame(68, 10, true);
+        Encdec.enc_uint32le(3, complete, 4 + 16);
+        Encdec.enc_uint64le(42, complete, 4 + 32);
+        complete[4 + 64] = 4;
+        response.decode(complete, 4);
+        this.transport.responseReceived(response);
+        this.transport.unregisterResponse(new Smb2EchoRequest(this.configuration), response);
+        assertEquals(5, permits.availablePermits());
+    }
+
+    @Test
+    void lateSmb1ReadReturnsOnePermit() throws Exception {
+        final Semaphore permits = permits();
+        set("smb2", false);
+        final SmbComReadAndXResponse response = new SmbComReadAndXResponse(this.configuration);
+        response.setMid(10);
+        this.transport.unregisterResponse(new SmbComReadAndX(this.configuration), response);
+        skip(frame(80, 10, false));
+        skip(frame(80, 10, false));
+        assertEquals(1, permits.availablePermits());
+    }
+
+    @Test
+    void invalidNextCommandCannotSkipIntoTheNextFrame() throws Exception {
+        final Semaphore permits = permits();
+        stopWaiting(10);
+        final byte[] invalid = frame(80, 10, true);
+        Encdec.enc_uint32le(72, invalid, 4 + 20);
+        assertThrows(IOException.class, () -> skip(invalid));
+        assertEquals(0, permits.availablePermits());
     }
 
     @Test
