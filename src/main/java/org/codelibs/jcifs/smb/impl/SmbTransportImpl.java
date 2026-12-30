@@ -72,9 +72,9 @@ import org.codelibs.jcifs.smb.internal.smb1.trans.SmbComTransaction;
 import org.codelibs.jcifs.smb.internal.smb1.trans.SmbComTransactionResponse;
 import org.codelibs.jcifs.smb.internal.smb1.trans2.Trans2GetDfsReferral;
 import org.codelibs.jcifs.smb.internal.smb1.trans2.Trans2GetDfsReferralResponse;
+import org.codelibs.jcifs.smb.internal.smb2.CreditAdjustableRequest;
 import org.codelibs.jcifs.smb.internal.smb2.ServerMessageBlock2;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2TransformHeader;
-import org.codelibs.jcifs.smb.internal.smb2.io.Smb2ReadRequest;
 import org.codelibs.jcifs.smb.internal.util.SMBUtil;
 import org.codelibs.jcifs.smb.internal.smb2.ServerMessageBlock2Request;
 import org.codelibs.jcifs.smb.internal.smb2.ServerMessageBlock2Response;
@@ -1107,23 +1107,26 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                     // for space there is nothing we can do, callers need to make sure that a single message fits
 
                     try {
-                        // A server can grant fewer credits than one full read needs. With no
-                        // other request in flight, waiting for the full cost can never succeed.
-                        final Smb2ReadRequest read = chain == request && next == null && chain instanceof final Smb2ReadRequest r
-                                && r.getCreditCharge() > 1 && r.isCreditAdjustmentAllowed() ? r : null;
-                        final int required = read == null ? cost : 1;
+                        // A server can grant fewer credits than one full read or write needs, and waiting for
+                        // the full cost then never succeeds. So whenever the full cost is not available, take
+                        // what there is - at least one credit - and shorten the transfer to it. The caller
+                        // carries on with the rest.
+                        final CreditAdjustableRequest adjustable =
+                                chain == request && next == null && chain instanceof final CreditAdjustableRequest c
+                                        && c.getCreditCharge() > 1 && c.isCreditAdjustmentAllowed() ? c : null;
+                        final int required = adjustable == null ? cost : 1;
                         if (params.contains(RequestParam.NO_TIMEOUT)) {
                             this.credits.acquire(required);
                         } else if (!this.credits.tryAcquire(required, getResponseTimeout(chain), TimeUnit.MILLISECONDS)) {
                             throw new SmbException("Failed to acquire credits in time");
                         }
-                        if (read != null) {
+                        if (adjustable != null) {
                             // Reserve any extras without blocking while holding the first credit.
                             int extra = Math.min(cost - 1, this.credits.availablePermits());
                             while (extra > 0 && !this.credits.tryAcquire(extra)) {
                                 extra = Math.min(extra - 1, this.credits.availablePermits());
                             }
-                            read.limitToCredits(1 + extra);
+                            adjustable.limitToCredits(1 + extra);
                         }
                         totalSize += size;
                         // split off first request
@@ -1137,7 +1140,6 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                         }
                         break;
                     } catch (final InterruptedException e) {
-                        Thread.currentThread().interrupt();
                         final InterruptedIOException ie = new InterruptedIOException("Interrupted while acquiring credits");
                         ie.initCause(e);
                         throw ie;

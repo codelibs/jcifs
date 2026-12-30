@@ -202,8 +202,9 @@ public class BaseConfiguration implements Configuration {
      * Maximum buffer size for IO operations.
      *
      * <p>
-     * This bounds a whole message, so it has to leave room for the largest transfer plus its headers: a write of
-     * {@link #maximumTransferSize} bytes encodes to that plus 112.
+     * This is the size of a pooled buffer. The default leaves room for the default largest transfer plus its
+     * headers: a write of {@link #maximumTransferSize} bytes encodes to that plus 112. A larger SMB2 message, which
+     * a raised transfer size allows, uses a temporary buffer.
      * </p>
      */
     protected int maximumBufferSize = 0x101000;

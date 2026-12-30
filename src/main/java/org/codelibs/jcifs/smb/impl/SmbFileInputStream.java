@@ -298,6 +298,8 @@ public class SmbFileInputStream extends InputStream {
 
             final int type = this.file.getType();
             int r, n;
+            // whether the last READ was cut down to fit the credit window, which leaves part of its block unread
+            boolean shortened = false;
             final int blockSize = type == SmbConstants.TYPE_FILESYSTEM ? this.readSizeFile : this.readSize;
             do {
                 r = len > blockSize ? blockSize : len;
@@ -331,6 +333,8 @@ public class SmbFileInputStream extends InputStream {
                             log.debug("Reached end of file", e);
                             n = -1;
                         }
+                        shortened = request.getReadLength() < r;
+                        r = request.getReadLength();
                         if (n <= 0) {
                             return (int) (this.fp - start > 0L ? this.fp - start : -1);
                         }
@@ -363,7 +367,7 @@ public class SmbFileInputStream extends InputStream {
                 this.fp += n;
                 len -= n;
                 response.adjustOffset(n);
-            } while (len > blockSize && n == r);
+            } while (n == r && (len > blockSize || shortened));
             // this used to be len > 0, but this is BS:
             // - InputStream.read gives no such guarantee
             // - otherwise the caller would need to figure out the block size, or otherwise might end up with very small

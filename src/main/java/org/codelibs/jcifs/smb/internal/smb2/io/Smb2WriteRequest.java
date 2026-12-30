@@ -19,6 +19,7 @@ package org.codelibs.jcifs.smb.internal.smb2.io;
 
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.Configuration;
+import org.codelibs.jcifs.smb.internal.smb2.CreditAdjustableRequest;
 import org.codelibs.jcifs.smb.internal.smb2.RequestWithFileId;
 import org.codelibs.jcifs.smb.internal.smb2.ServerMessageBlock2Request;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2Constants;
@@ -32,7 +33,7 @@ import org.codelibs.jcifs.smb.internal.util.SMBUtil;
  *
  * @author mbechler
  */
-public class Smb2WriteRequest extends ServerMessageBlock2Request<Smb2WriteResponse> implements RequestWithFileId {
+public class Smb2WriteRequest extends ServerMessageBlock2Request<Smb2WriteResponse> implements RequestWithFileId, CreditAdjustableRequest {
 
     /**
      * The overhead size in bytes for an SMB2 write request packet.
@@ -48,6 +49,7 @@ public class Smb2WriteRequest extends ServerMessageBlock2Request<Smb2WriteRespon
     private int channel;
     private int remainingBytes;
     private int writeFlags;
+    private boolean allowCreditAdjustment;
 
     /**
      * Creates a new SMB2 write request for writing data to a file.
@@ -113,6 +115,28 @@ public class Smb2WriteRequest extends ServerMessageBlock2Request<Smb2WriteRespon
      */
     public void setOffset(final long offset) {
         this.offset = offset;
+    }
+
+    /**
+     * Allow the transport to shorten this write when the caller advances by the count the server returns.
+     *
+     * @param allow whether to adapt to the transport credit window
+     */
+    public void setAllowCreditAdjustment(final boolean allow) {
+        this.allowCreditAdjustment = allow;
+    }
+
+    @Override
+    public boolean isCreditAdjustmentAllowed() {
+        return this.allowCreditAdjustment && this.channel == 0 && this.writeFlags == 0;
+    }
+
+    @Override
+    public void limitToCredits(final int credits) {
+        final int length = (int) Math.min(this.dataLength, (long) credits * CREDIT_PAYLOAD_UNIT);
+        this.remainingBytes += this.dataLength - length;
+        this.dataLength = length;
+        setCreditCharge(getCreditCost());
     }
 
     /**
