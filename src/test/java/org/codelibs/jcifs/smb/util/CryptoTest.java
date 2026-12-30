@@ -2,11 +2,13 @@ package org.codelibs.jcifs.smb.util;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockConstruction;
 
 import java.lang.reflect.Field;
 import java.security.MessageDigest;
@@ -14,16 +16,20 @@ import java.security.Provider;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.codelibs.jcifs.smb.BaseTest;
 import org.codelibs.jcifs.smb.CIFSUnsupportedCryptoException;
 import org.junit.jupiter.api.DisplayName;
@@ -31,6 +37,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.MockedConstruction;
 
 /**
  * Test class for Crypto utility functionality
@@ -272,6 +279,44 @@ class CryptoTest extends BaseTest {
             }
             assertThrows(CIFSUnsupportedCryptoException.class, () -> Crypto.initProvider(provider));
         } finally {
+            workers.shutdownNow();
+            try {
+                assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS));
+            } finally {
+                field.set(null, previous);
+            }
+        }
+    }
+
+    @Test
+    void initProviderWaitsForDefaultProviderCreation() throws Exception {
+        final Field field = Crypto.class.getDeclaredField("provider");
+        field.setAccessible(true);
+        final Object previous = field.get(null);
+        final Provider custom = new BouncyCastleProvider();
+        final CountDownLatch creating = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final ExecutorService workers = Executors.newFixedThreadPool(2);
+        try {
+            field.set(null, null);
+            final Future<Provider> first = workers.submit(() -> {
+                // Holds getProvider() inside the default provider's constructor; the mock only affects this thread.
+                try (MockedConstruction<BouncyCastleProvider> mocked = mockConstruction(BouncyCastleProvider.class, (mock, context) -> {
+                    creating.countDown();
+                    release.await(5, TimeUnit.SECONDS);
+                })) {
+                    return Crypto.getProvider();
+                }
+            });
+            assertTrue(creating.await(10, TimeUnit.SECONDS));
+            final Future<?> init = workers.submit(() -> Crypto.initProvider(custom));
+            assertThrows(TimeoutException.class, () -> init.get(500, TimeUnit.MILLISECONDS));
+            release.countDown();
+            final ExecutionException failure = assertThrows(ExecutionException.class, () -> init.get(10, TimeUnit.SECONDS));
+            assertInstanceOf(CIFSUnsupportedCryptoException.class, failure.getCause());
+            assertSame(first.get(10, TimeUnit.SECONDS), Crypto.getProvider());
+        } finally {
+            release.countDown();
             workers.shutdownNow();
             try {
                 assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS));
