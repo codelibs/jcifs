@@ -15,6 +15,7 @@
  */
 package org.codelibs.jcifs.smb.impl;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -27,6 +28,7 @@ import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Set;
 
@@ -44,6 +46,7 @@ import org.codelibs.jcifs.smb.internal.smb2.Smb2EchoResponse;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2SigningDigest;
 import org.codelibs.jcifs.smb.internal.smb2.ioctl.Smb2IoctlRequest;
 import org.codelibs.jcifs.smb.internal.smb2.ioctl.Smb2IoctlResponse;
+import org.codelibs.jcifs.smb.internal.smb2.session.Smb2SessionSetupResponse;
 import org.codelibs.jcifs.smb.util.transport.Request;
 import org.codelibs.jcifs.smb.util.transport.Response;
 import org.codelibs.jcifs.smb.util.transport.Transport;
@@ -153,7 +156,7 @@ class SmbTransportSignedReplyTest {
         return message;
     }
 
-    private void receive(final Smb2EchoResponse response, final byte[] message) throws Exception {
+    private void receive(final Response response, final byte[] message) throws Exception {
         final Field buffer = SmbTransportImpl.class.getDeclaredField("sbuf");
         buffer.setAccessible(true);
         final byte[] sbuf = (byte[]) buffer.get(this.transport);
@@ -164,6 +167,21 @@ class SmbTransportSignedReplyTest {
         System.arraycopy(message, 0, sbuf, 4, 64);
         set("in", new ByteArrayInputStream(message, 64, message.length - 64));
         this.transport.doRecv(response);
+    }
+
+    @Test
+    @DisplayName("a signed final SESSION_SETUP reply with an empty token is received as long as it is")
+    void emptyTokenSessionSetupReplyIsAccepted() throws Exception {
+        final byte[] message = Arrays.copyOf(reply(STATUS_SUCCESS), 64 + 9);
+        message[12] = 0x01; // SESSION_SETUP
+        message[64] = 9; // structure size; security buffer offset and length stay zero
+        final Smb2SessionSetupResponse response = new Smb2SessionSetupResponse(this.configuration);
+        response.setDigest(this.clientDigest);
+        response.retainPayload();
+        signed(message);
+
+        assertDoesNotThrow(() -> receive(response, message));
+        assertArrayEquals(message, response.getRawPayload());
     }
 
     private void assertRefused(final Smb2EchoResponse response, final byte[] message) {

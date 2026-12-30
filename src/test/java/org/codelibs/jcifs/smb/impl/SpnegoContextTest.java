@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -19,6 +20,7 @@ import static org.mockito.Mockito.when;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.codelibs.jcifs.smb.CIFSException;
 import org.codelibs.jcifs.smb.Configuration;
+import org.codelibs.jcifs.smb.spnego.NegTokenTarg;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -228,5 +230,21 @@ class SpnegoContextTest {
         SpnegoContext ctx = newContext();
         when(this.mechContext.toString()).thenReturn("MECHCTX");
         assertEquals("SPNEGO[MECHCTX]", ctx.toString());
+    }
+
+    @Test
+    @DisplayName("success without a token does not complete a mechanism that is still unfinished")
+    void testAcceptWithoutTokenNeedsEstablishedMechanism() throws Exception {
+        final SpnegoContext ctx = newContext();
+        final ASN1ObjectIdentifier mech = this.mechs[0];
+        when(this.mechContext.isSupported(mech)).thenReturn(true);
+        when(this.mechContext.initSecContext(any(), eq(0), anyInt())).thenReturn(new byte[] { 2 });
+        final byte[] challenge = new NegTokenTarg(NegTokenTarg.ACCEPT_INCOMPLETE, mech, new byte[] { 1 }, null).toByteArray();
+        ctx.initSecContext(challenge, 0, challenge.length);
+
+        ctx.acceptWithoutToken();
+
+        lenient().when(this.mechContext.isEstablished()).thenReturn(true);
+        assertFalse(ctx.isEstablished());
     }
 }

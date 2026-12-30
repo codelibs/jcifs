@@ -532,6 +532,23 @@ class Smb2NegotiateResponseTest {
     }
 
     @Test
+    @DisplayName("A reply without negotiate contexts ends with its security buffer")
+    void testDecodeLengthWithoutNegotiateContexts() throws Exception {
+        final int headerLength = Smb2Constants.SMB2_HEADER_LENGTH;
+        final byte[] message = new byte[256];
+        message[0] = (byte) 0xFE;
+        message[1] = 'S';
+        message[2] = 'M';
+        message[3] = 'B';
+        SMBUtil.writeInt2(65, message, headerLength);
+        SMBUtil.writeInt2(0x0210, message, headerLength + 4);
+        SMBUtil.writeInt2(128, message, headerLength + 56); // security buffer offset
+        SMBUtil.writeInt2(3, message, headerLength + 58); // security buffer length
+
+        assertEquals(128 + 3, response.decode(message, 0));
+    }
+
+    @Test
     @DisplayName("Should read negotiate contexts for SMB 3.1.1")
     void testReadBytesWireFormatWithNegotiateContexts() throws Exception {
         // Given

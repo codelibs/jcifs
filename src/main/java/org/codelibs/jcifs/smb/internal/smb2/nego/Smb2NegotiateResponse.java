@@ -693,9 +693,6 @@ public class Smb2NegotiateResponse extends ServerMessageBlock2Response implement
             bufferIndex += securityBufferLength;
         }
 
-        final int pad = (bufferIndex - hdrStart) % 8;
-        bufferIndex += pad;
-
         if (this.dialectRevision == 0x0311 && negotiateContextOffset != 0 && negotiateContextCount != 0) {
             int ncpos = getHeaderStart() + negotiateContextOffset;
             final NegotiateContextResponse[] contexts = new NegotiateContextResponse[negotiateContextCount];

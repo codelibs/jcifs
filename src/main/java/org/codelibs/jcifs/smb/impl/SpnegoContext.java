@@ -190,6 +190,20 @@ class SpnegoContext implements SSPContext {
         return resp.toByteArray();
     }
 
+    /**
+     * Completes the exchange for a server that reported success without returning a token. Only the caller knows the
+     * status, and {@link #initSecContext} cannot tell such an empty token from the start of an exchange.
+     * <p>
+     * Nothing is completed while the mechanism itself is unfinished, or when a mechanism list MIC was asked for, by
+     * configuration or by the server.
+     */
+    void acceptWithoutToken() {
+        if (!this.firstResponse && !this.requireMic && this.mechContext.isEstablished()) {
+            log.debug("Server reported success without a SPNEGO token");
+            this.completed = true;
+        }
+    }
+
     private SpnegoToken negotitate(final byte[] inputBuf, final int offset, final int len) throws CIFSException {
         final SpnegoToken spToken = getToken(inputBuf, offset, len);
         byte[] inputToken = null;
