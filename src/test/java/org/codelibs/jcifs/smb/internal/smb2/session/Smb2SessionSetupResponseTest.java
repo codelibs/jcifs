@@ -128,6 +128,25 @@ class Smb2SessionSetupResponseTest extends BaseTest {
     }
 
     @Test
+    @DisplayName("An empty final security token with zero offset retains exactly the received message")
+    void testDecodeEmptySecurityBuffer() throws Exception {
+        Smb2SessionSetupResponse resp = newResponse();
+        byte[] buf = new byte[256];
+        int headerStart = 4;
+        int bodyStart = headerStart + Smb2Constants.SMB2_HEADER_LENGTH;
+        buildHeader(buf, headerStart, NtStatus.NT_STATUS_SUCCESS, 0x0001, 1L);
+        buildSessionSetupBody(buf, headerStart, bodyStart, 0, 0, null);
+
+        // A server can include a trailing byte after the fixed eight-byte response body.
+        int received = Smb2Constants.SMB2_HEADER_LENGTH + 9;
+        resp.setReadSize(received);
+        resp.retainPayload();
+        assertEquals(received, resp.decode(buf, headerStart));
+        assertEquals(received, resp.getRawPayload().length);
+        assertArrayEquals(new byte[0], resp.getBlob());
+    }
+
+    @Test
     @DisplayName("Decode with ACCESS_DENIED should treat as error response")
     void testDecodeErrorResponsePath() throws Exception {
         Smb2SessionSetupResponse resp = newResponse();
@@ -190,7 +209,7 @@ class Smb2SessionSetupResponseTest extends BaseTest {
         int sessionFlags = Smb2SessionSetupResponse.SMB2_SESSION_FLAGS_IS_NULL;
         buildSessionSetupBody(buf, headerStart, bodyStart, sessionFlags, secBufOffset, blob);
 
-        resp.decode(buf, headerStart);
+        assertEquals(secBufOffset + blob.length, resp.decode(buf, headerStart));
 
         assertArrayEquals(blob, resp.getBlob());
         assertEquals(sessionFlags, resp.getSessionFlags());
