@@ -5,16 +5,21 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Collections;
 
 import org.codelibs.jcifs.smb.RuntimeCIFSException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Optimized test for Transport class focusing on core functionality
@@ -286,6 +291,42 @@ class TransportTest {
             assertEquals(0, transport.getResponseMapSize());
             // Response map is accessible through protected field for testing
             // but we avoid complex interactions here for performance
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void interruptedResponseWaitRetiresTheTransport(final boolean failDisconnect) {
+        final IOException failure = new IOException("disconnect failed");
+        final TestableTransport connection = new TestableTransport() {
+            @Override
+            protected void doSend(final Request request) {
+                Thread.currentThread().interrupt();
+            }
+
+            @Override
+            protected boolean doDisconnect(final boolean hard, final boolean inUse) throws IOException {
+                assertTrue(hard);
+                if (failDisconnect) {
+                    throw failure;
+                }
+                return false;
+            }
+        };
+        connection.setState(3);
+        final Request request = mock(Request.class);
+        final Response response = mock(Response.class);
+        when(response.getMid()).thenReturn(1L);
+        try {
+            final TransportException error =
+                    assertThrows(TransportException.class, () -> connection.sendrecv(request, response, Collections.emptySet()));
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertTrue(error.getCause() instanceof InterruptedException);
+            assertArrayEquals(failDisconnect ? new Throwable[] { failure } : new Throwable[0], error.getSuppressed());
+            assertTrue(connection.isDisconnected());
+            assertEquals(0, connection.getResponseMapSize());
+        } finally {
+            Thread.interrupted();
         }
     }
 }

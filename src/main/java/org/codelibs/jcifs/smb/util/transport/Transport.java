@@ -293,7 +293,17 @@ public abstract class Transport implements Runnable, AutoCloseable {
             }
             throw ioe;
         } catch (final InterruptedException ie) {
-            throw new TransportException(ie);
+            // The request is already on the wire. Once its response is removed below, a late
+            // reply and any credits it grants would be lost on a still-pooled connection.
+            final TransportException interrupted = new TransportException(ie);
+            try {
+                disconnect(true);
+            } catch (final IOException failure) {
+                interrupted.addSuppressed(failure);
+            } finally {
+                Thread.currentThread().interrupt();
+            }
+            throw interrupted;
         } finally {
             Response curResp = response;
             Request curReq = request;
@@ -420,7 +430,7 @@ public abstract class Transport implements Runnable, AutoCloseable {
                         log.debug("Wait returned state is " + this.state);
                     }
                     if (isDisconnected()) {
-                        throw new InterruptedException("Transport was disconnected while waiting for a response");
+                        throw new TransportException("Transport was disconnected while waiting for a response");
                     }
                     continue;
                 }

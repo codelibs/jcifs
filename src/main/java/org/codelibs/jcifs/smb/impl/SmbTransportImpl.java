@@ -1178,7 +1178,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                     } else {
                         log.warn("Server " + this + " took away all our credits");
                     }
-                } else if (!curReq.isResponseAsync()) {
+                } else if (!isDisconnected() && !curReq.isResponseAsync()) {
                     if (log.isTraceEnabled()) {
                         log.trace("Adding credits " + grantedCredits);
                     }
