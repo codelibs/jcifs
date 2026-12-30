@@ -12,15 +12,19 @@ import static org.mockito.Mockito.when;
 
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
+import java.util.Locale;
 
 import javax.crypto.ShortBufferException;
 
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.Configuration;
+import org.codelibs.jcifs.smb.ntlmssp.Type3Message;
 import org.codelibs.jcifs.smb.util.Encdec;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
@@ -306,5 +310,27 @@ class NtlmUtilTest {
         assertArrayEquals(Arrays.copyOfRange(out14, 0, 8), out7);
         // And second block is present and not all zeros
         assertFalse(Arrays.equals(new byte[8], Arrays.copyOfRange(out14, 8, 16)));
+    }
+
+    @Test
+    @ResourceLock(Resources.LOCALE)
+    void ntlmNamesAreIndependentOfTheDefaultLocale() throws Exception {
+        final Locale previous = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            assertArrayEquals(NtlmUtil.nTOWFv2("domain", "ALICE", "password"), NtlmUtil.nTOWFv2("domain", "alice", "password"));
+            final NtlmPasswordAuthenticator lower = new NtlmPasswordAuthenticator("domain", "alice", "password");
+            final NtlmPasswordAuthenticator upper = new NtlmPasswordAuthenticator("DOMAIN", "alice", "password");
+            assertEquals(upper, lower);
+            assertEquals(upper.hashCode(), lower.hashCode());
+
+            final Type3Message message =
+                    new Type3Message(Type3Message.NTLMSSP_NEGOTIATE_OEM, new byte[24], new byte[24], "domain", "alice", "client");
+            final Type3Message decoded = new Type3Message(message.toByteArray());
+            assertEquals("ALICE", decoded.getUser());
+            assertEquals("CLIENT", decoded.getWorkstation());
+        } finally {
+            Locale.setDefault(previous);
+        }
     }
 }
