@@ -38,6 +38,12 @@ public final class Smb2Constants {
      */
     public static final int SMB2_HEADER_LENGTH = 64;
 
+    /** Leave room for SMB2 and transform headers within the 24-bit direct TCP frame. */
+    public static final int TRANSFER_HEADROOM = 4096;
+
+    /** Largest aligned payload with the same header allowance as the default transport buffer. */
+    public static final int MAX_TRANSFER_SIZE = (1 << 24) - TRANSFER_HEADROOM;
+
     /**
      * SMB2 negotiate flag indicating signing is enabled
      */

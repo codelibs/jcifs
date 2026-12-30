@@ -698,7 +698,8 @@ public interface Configuration {
      *
      * <p>
      * Property {@code jcifs.client.maxTransferSize} (int, default 1048576). The negotiated size is the smaller of
-     * this and what the server offers. Anything above 64 KiB needs multi-credit, which the client only gets on
+     * this and what the server offers, capped at 16 MiB minus 4 KiB to fit a direct TCP frame with its headers.
+     * Anything above 64 KiB needs multi-credit, which the client only gets on
      * SMB 2.1 and later; below that the server's own offer keeps the transfer at 64 KiB regardless of this value.
      * This governs SMB2 only - {@code jcifs.client.rcv_buf_size} and {@code jcifs.client.snd_buf_size} still govern
      * SMB1, whose receive path cannot carry more than 64 KiB.

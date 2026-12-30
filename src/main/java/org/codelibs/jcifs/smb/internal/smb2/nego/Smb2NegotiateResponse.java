@@ -344,7 +344,7 @@ public class Smb2NegotiateResponse extends ServerMessageBlock2Response implement
             // the capability rather than off the size the server offered, because a server offers a large size
             // whether or not it granted multi-credit - Samba offers 8 MiB either way - and without the capability
             // there are no credits to pay for a transfer that large.
-            final int transferCeiling = tc.getConfig().getMaximumTransferSize();
+            final int transferCeiling = Math.min(tc.getConfig().getMaximumTransferSize(), Smb2Constants.MAX_TRANSFER_SIZE);
             this.maxReadSize = Math.min(transferCeiling, this.maxReadSize) & ~0x7;
             this.maxWriteSize = Math.min(transferCeiling, this.maxWriteSize) & ~0x7;
         } else {

@@ -972,11 +972,30 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
         return (long) Encdec.dec_uint16le(this.sbuf, 34) & 0xFFFF;
     }
 
+    // A configured transfer can exceed the fixed buffer pool. Keep the pool small for
+    // ordinary requests and bound larger allocations by the negotiated transfer size.
+    private int smb2MessageLimit(final boolean sending) {
+        final int pooled = getContext().getConfig().getMaximumBufferSize();
+        if (this.negotiated == null) {
+            return pooled;
+        }
+        final int payload = sending ? this.negotiated.getSendBufferSize() : this.negotiated.getReceiveBufferSize();
+        return Math.min(0xFFFFFF, Math.max(pooled, payload + Smb2Constants.TRANSFER_HEADROOM));
+    }
+
     @Override
     protected void doSend(final Request request) throws IOException {
 
         CommonServerMessageBlock smb = (CommonServerMessageBlock) request;
-        final byte[] buffer = this.getContext().getBufferCache().getBuffer();
+        int required = 0;
+        if (request instanceof final ServerMessageBlock2Request<?> first) {
+            required = 4; // Direct TCP header
+            for (ServerMessageBlock2Request<?> part = first; part != null; part = part.getNext()) {
+                required += part.size();
+            }
+        }
+        final boolean pooled = required <= getContext().getConfig().getMaximumBufferSize();
+        final byte[] buffer = pooled ? getContext().getBufferCache().getBuffer() : new byte[required];
         try {
             // synchronize around encode and write so that the ordering for SMB1 signing can be maintained
             synchronized (this.outLock) {
@@ -1005,7 +1024,9 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 }
             }
         } finally {
-            this.getContext().getBufferCache().releaseBuffer(buffer);
+            if (pooled) {
+                getContext().getBufferCache().releaseBuffer(buffer);
+            }
         }
     }
 
@@ -1056,7 +1077,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
 
         CommonServerMessageBlockRequest curHead = request;
 
-        int maxSize = getContext().getConfig().getMaximumBufferSize();
+        int maxSize = this.smb2 ? smb2MessageLimit(true) : getContext().getConfig().getMaximumBufferSize();
         if (request instanceof final ServerMessageBlock2 smb2Request && smb2Request.isEncrypt()) {
             // The wrapped message must still fit: the transform header is prepended to the whole compound chain.
             maxSize -= Smb2TransformHeader.TRANSFORM_HEADER_SIZE;
@@ -1354,7 +1375,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
     private Long peekTransformedKey() throws IOException {
         final int size = Encdec.dec_uint16be(this.sbuf, 2) & 0xFFFF | (this.sbuf[1] & 0xFF) << 16;
         final int minSize = Smb2TransformHeader.TRANSFORM_HEADER_SIZE + Smb2Constants.SMB2_HEADER_LENGTH;
-        final int maximumBufferSize = getContext().getConfig().getMaximumBufferSize();
+        final int maximumBufferSize = smb2MessageLimit(false);
         if (size < minSize || size > maximumBufferSize + Smb2TransformHeader.TRANSFORM_HEADER_SIZE) {
             throw new IOException("Invalid transform message size: " + size);
         }
@@ -1432,7 +1453,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
     private Long peekCompressedKey() throws IOException {
         final int headerSize = org.codelibs.jcifs.smb.internal.smb2.compress.Smb2CompressionTransformHeader.HEADER_SIZE;
         final int size = Encdec.dec_uint16be(this.sbuf, 2) & 0xFFFF | (this.sbuf[1] & 0xFF) << 16;
-        final int maximumBufferSize = getContext().getConfig().getMaximumBufferSize();
+        final int maximumBufferSize = smb2MessageLimit(false);
         if (size < headerSize + Smb2Constants.SMB2_HEADER_LENGTH || size > maximumBufferSize + headerSize) {
             throw new IOException("Invalid compressed message size: " + size);
         }
@@ -1625,14 +1646,17 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
         }
 
         int nextCommand = Encdec.dec_uint32le(this.sbuf, 4 + 20);
-        final int maximumBufferSize = getContext().getConfig().getMaximumBufferSize();
+        final int maximumBufferSize = smb2MessageLimit(false);
         final int msgSize = nextCommand != 0 ? nextCommand : size;
         if (msgSize > maximumBufferSize) {
             throw new IOException(String.format("Message size %d exceeds maxiumum buffer size %d", msgSize, maximumBufferSize));
         }
 
         ServerMessageBlock2Response cur = (ServerMessageBlock2Response) response;
-        final byte[] buffer = getContext().getBufferCache().getBuffer();
+        // The largest command in a compound response can come after the first.
+        final int required = Math.min(size, maximumBufferSize);
+        final boolean pooled = required <= getContext().getConfig().getMaximumBufferSize();
+        final byte[] buffer = pooled ? getContext().getBufferCache().getBuffer() : new byte[required];
         try {
             int rl = nextCommand != 0 ? nextCommand : size;
 
@@ -1695,7 +1719,9 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 size -= rl;
             }
         } finally {
-            getContext().getBufferCache().releaseBuffer(buffer);
+            if (pooled) {
+                getContext().getBufferCache().releaseBuffer(buffer);
+            }
         }
     }
 

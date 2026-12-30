@@ -1149,4 +1149,19 @@ class Smb2NegotiateResponseTest {
         }
         return ctx;
     }
+
+    @Test
+    void oversizedTransferSettingStillFitsTheDirectTcpFrame() throws Exception {
+        setResponseAsReceived(response);
+        setPrivateField(response, "dialectRevision", 0x0300);
+        setPrivateField(response, "maxReadSize", 1 << 24);
+        setPrivateField(response, "maxWriteSize", 1 << 24);
+        setPrivateField(response, "maxTransactSize", 65536);
+        setPrivateField(response, "capabilities", Smb2Constants.SMB2_GLOBAL_CAP_LARGE_MTU);
+        when(mockConfig.getMaximumTransferSize()).thenReturn(Integer.MAX_VALUE);
+        when(mockRequest.getCapabilities()).thenReturn(Smb2Constants.SMB2_GLOBAL_CAP_LARGE_MTU);
+        assertTrue(response.isValid(mockContext, mockRequest));
+        assertEquals((1 << 24) - 4096, response.getReceiveBufferSize());
+        assertEquals((1 << 24) - 4096, response.getSendBufferSize());
+    }
 }
