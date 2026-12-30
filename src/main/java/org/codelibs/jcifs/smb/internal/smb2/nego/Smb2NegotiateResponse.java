@@ -324,6 +324,11 @@ public class Smb2NegotiateResponse extends ServerMessageBlock2Response implement
 
         // Filter out unsupported capabilities
         this.commonCapabilities = r.getCapabilities() & this.capabilities;
+        // The client may offer SMB 2.1 or later and still settle on SMB 2.0.2.
+        // CreditCharge is reserved on that dialect even if the server echoed LARGE_MTU.
+        if (!selected.atLeast(DialectVersion.SMB210)) {
+            this.commonCapabilities &= ~Smb2Constants.SMB2_GLOBAL_CAP_LARGE_MTU;
+        }
 
         if ((this.commonCapabilities & Smb2Constants.SMB2_GLOBAL_CAP_ENCRYPTION) != 0) {
             this.supportsEncryption = tc.getConfig().isEncryptionEnabled();
