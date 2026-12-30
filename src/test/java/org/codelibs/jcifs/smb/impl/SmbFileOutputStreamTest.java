@@ -1,6 +1,7 @@
 package org.codelibs.jcifs.smb.impl;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -22,9 +23,11 @@ import org.codelibs.jcifs.smb.SmbConstants;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2FlushRequest;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2WriteRequest;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2WriteResponse;
+import org.codelibs.jcifs.smb.internal.util.SMBUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -396,5 +399,29 @@ class SmbFileOutputStreamTest {
         // Verify the AutoCloseable resources were closed
         verify(autoCloseableMockTreeHandle).close();
         verify(autoCloseableMockFileHandle).close();
+    }
+
+    @Test
+    void splitWriteReportsBytesLeftAfterEachChunk() throws IOException {
+        when(mockTreeHandle.isSMB2()).thenReturn(true);
+        when(mockTreeHandle.getSendBufferSize()).thenReturn(65536);
+        when(mockFileHandle.isValid()).thenReturn(true);
+        when(mockFileHandle.acquire()).thenReturn(mockFileHandle);
+        when(mockFileHandle.getFileId()).thenReturn(new byte[16]);
+        when(mockTreeHandle.send(any(Smb2WriteRequest.class), any())).thenReturn(mockWriteResponse);
+        when(mockWriteResponse.getCount()).thenReturn(65536, 17);
+
+        try (SmbFileOutputStream stream = new SmbFileOutputStream(mockFile, mockTreeHandle, mockFileHandle, SmbConstants.O_WRONLY,
+                SmbConstants.FILE_WRITE_DATA, SmbConstants.DEFAULT_SHARING)) {
+            stream.write(new byte[65536 + 17]);
+        }
+
+        final ArgumentCaptor<Smb2WriteRequest> writes = ArgumentCaptor.forClass(Smb2WriteRequest.class);
+        verify(mockTreeHandle, times(2)).send(writes.capture(), any());
+        final byte[] wire = new byte[writes.getAllValues().get(0).size()];
+        writes.getAllValues().get(0).encode(wire, 0);
+        assertEquals(17, SMBUtil.readInt4(wire, 64 + 36));
+        writes.getAllValues().get(1).encode(wire, 0);
+        assertEquals(0, SMBUtil.readInt4(wire, 64 + 36));
     }
 }
