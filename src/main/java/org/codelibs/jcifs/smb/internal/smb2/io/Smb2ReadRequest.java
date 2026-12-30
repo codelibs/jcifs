@@ -67,6 +67,7 @@ public class Smb2ReadRequest extends ServerMessageBlock2Request<Smb2ReadResponse
     private int minimumCount;
     private int channel;
     private int remainingBytes;
+    private boolean allowCreditAdjustment;
 
     /**
      * Constructs a SMB2 read request with the specified parameters
@@ -130,6 +131,31 @@ public class Smb2ReadRequest extends ServerMessageBlock2Request<Smb2ReadResponse
      */
     public void setReadLength(final int readLength) {
         this.readLength = readLength;
+    }
+
+    /**
+     * Allow short reads when the regular file caller advances by the number of bytes returned.
+     * @param allow whether to adapt to the transport credit window
+     */
+    public void setAllowCreditAdjustment(final boolean allow) {
+        this.allowCreditAdjustment = allow;
+    }
+
+    /** @return whether the read can be shortened without changing its semantics */
+    public boolean isCreditAdjustmentAllowed() {
+        return this.allowCreditAdjustment && this.minimumCount == 0 && this.channel == SMB2_CHANNEL_NONE
+                && (this.readFlags & ~SMB2_READFLAG_REQUEST_COMPRESSED) == 0;
+    }
+
+    /**
+     * Apply the reserved credit window before the transport assigns message ids.
+     * @param credits the number of credits reserved for this read
+     */
+    public void limitToCredits(final int credits) {
+        final int length = (int) Math.min(this.readLength, (long) credits * CREDIT_PAYLOAD_UNIT);
+        this.remainingBytes += this.readLength - length;
+        this.readLength = length;
+        setCreditCharge(getCreditCost());
     }
 
     /**
