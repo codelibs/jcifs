@@ -17,6 +17,7 @@ package org.codelibs.jcifs.smb.impl;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
@@ -30,6 +31,7 @@ import java.util.Deque;
 import java.util.Properties;
 
 import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.CIFSException;
 import org.codelibs.jcifs.smb.DialectVersion;
 import org.codelibs.jcifs.smb.SmbConstants;
 import org.codelibs.jcifs.smb.config.PropertyConfiguration;
@@ -79,12 +81,16 @@ class SpnegoEmptyFinalTokenSessionSetupTest {
     }
 
     private byte[] challenge() throws Exception {
+        return challenge(NegTokenTarg.ACCEPT_INCOMPLETE);
+    }
+
+    private byte[] challenge(final int result) throws Exception {
         final int flags = NtlmFlags.NTLMSSP_NEGOTIATE_UNICODE | NtlmFlags.NTLMSSP_NEGOTIATE_SIGN
                 | NtlmFlags.NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY | NtlmFlags.NTLMSSP_NEGOTIATE_KEY_EXCH
                 | NtlmFlags.NTLMSSP_NEGOTIATE_128 | NtlmFlags.NTLMSSP_NEGOTIATE_TARGET_INFO;
         final Type2Message type2 = new Type2Message(this.context, flags, new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }, "SERVER");
         type2.setTargetInformation(new byte[4]);
-        return new NegTokenTarg(NegTokenTarg.ACCEPT_INCOMPLETE, NtlmContext.NTLMSSP_OID, type2.toByteArray(), null).toByteArray();
+        return new NegTokenTarg(result, NtlmContext.NTLMSSP_OID, type2.toByteArray(), null).toByteArray();
     }
 
     private static byte[] acceptCompleted() {
@@ -151,6 +157,34 @@ class SpnegoEmptyFinalTokenSessionSetupTest {
         final SmbSessionImpl session = session();
 
         assertThrows(SmbException.class, () -> session.sessionSetup(null, null));
+    }
+
+    @Test
+    @DisplayName("SMB2 logon is refused when the server asked for a mechanism list MIC and then sent no token")
+    void smb2RefusedAfterRequestMic() throws Exception {
+        setup("false");
+        final Deque<Smb2SessionSetupResponse> replies = new ArrayDeque<>();
+        replies.add(smb2Reply(MORE, challenge(NegTokenTarg.REQUEST_MIC)));
+        replies.add(smb2Reply(SUCCESS, EMPTY));
+        smb2Server(replies);
+        final SmbSessionImpl session = session();
+
+        assertThrows(SmbException.class, () -> session.sessionSetup(null, null));
+    }
+
+    @Test
+    @DisplayName("a final token that comes with success is still verified")
+    void smb2RefusedWhenFinalTokenHasWrongMic() throws Exception {
+        setup("false");
+        final Deque<Smb2SessionSetupResponse> replies = new ArrayDeque<>();
+        replies.add(smb2Reply(MORE, challenge()));
+        replies.add(smb2Reply(SUCCESS, new NegTokenTarg(NegTokenTarg.ACCEPT_COMPLETED, null, null, new byte[16]).toByteArray()));
+        smb2Server(replies);
+        final SmbSessionImpl session = session();
+
+        final CIFSException e = assertThrows(CIFSException.class, () -> session.sessionSetup(null, null));
+
+        assertTrue(e.getMessage().contains("mechanismListMIC"), e.getMessage());
     }
 
     private static void set(final Object target, final Class<?> type, final String name, final Object value) throws Exception {
