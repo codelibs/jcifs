@@ -118,18 +118,21 @@ public class Smb2SessionSetupResponse extends ServerMessageBlock2Response {
         final int securityBufferLength = SMBUtil.readInt2(buffer, bufferIndex + 2);
         bufferIndex += 4;
 
+        // A successful final SESSION_SETUP may have no token and an offset of zero.
+        // In that case only the fixed fields count. The transport supplies the full signed message length.
+        if (securityBufferLength == 0) {
+            this.blob = new byte[0];
+            return bufferIndex - start;
+        }
+
         final int securityBufferStart = getHeaderStart() + securityBufferOffset;
-        if (securityBufferLength < 0 || securityBufferStart < 0 || (long) securityBufferStart + securityBufferLength > buffer.length) {
+        if (securityBufferStart < bufferIndex || (long) securityBufferStart + securityBufferLength > buffer.length) {
             throw new SMBProtocolDecodingException("Invalid session setup security buffer offset/length");
         }
 
-        final int pad = bufferIndex - securityBufferStart;
         this.blob = new byte[securityBufferLength];
         System.arraycopy(buffer, securityBufferStart, this.blob, 0, securityBufferLength);
-        bufferIndex += pad;
-        bufferIndex += securityBufferLength;
-
-        return bufferIndex - start;
+        return securityBufferStart + securityBufferLength - start;
     }
 
     /**
