@@ -881,9 +881,10 @@ class Smb2NegotiateResponseTest {
         assertEquals(1048576, response.getSendBufferSize(), "the write size is the transfer ceiling, not snd_buf_size");
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(ints = { 0, Smb2Constants.SMB2_GLOBAL_CAP_LARGE_MTU })
     @DisplayName("Should stay at 64 KiB when multi-credit was not negotiated")
-    void testTransferStaysAt64KiBWithoutLargeMtu() throws Exception {
+    void testTransferStaysAt64KiBOnSmb202(final int capabilities) throws Exception {
         // Samba offers 8 MiB whether or not the client asked for multi-credit, so the offer alone must not be
         // enough to raise the transfer size - without the capability there are no credits to pay for it.
         setResponseAsReceived(response);
@@ -891,19 +892,20 @@ class Smb2NegotiateResponseTest {
         setPrivateField(response, "maxReadSize", 8388608);
         setPrivateField(response, "maxWriteSize", 8388608);
         setPrivateField(response, "maxTransactSize", 8388608);
-        setPrivateField(response, "capabilities", 0);
+        setPrivateField(response, "capabilities", capabilities);
 
         when(mockConfig.getTransactionBufferSize()).thenReturn(65023);
         when(mockConfig.getReceiveBufferSize()).thenReturn(65535);
         when(mockConfig.getSendBufferSize()).thenReturn(65535);
         when(mockConfig.getMaximumTransferSize()).thenReturn(1048576);
-        when(mockRequest.getCapabilities()).thenReturn(0);
+        when(mockRequest.getCapabilities()).thenReturn(Smb2Constants.SMB2_GLOBAL_CAP_LARGE_MTU);
 
         // When
         final boolean valid = response.isValid(mockContext, mockRequest);
 
         // Then
         assertTrue(valid);
+        assertFalse(response.haveCapabilitiy(Smb2Constants.SMB2_GLOBAL_CAP_LARGE_MTU));
         assertEquals(64936, response.getReceiveBufferSize(), "without multi-credit the read size is what it always was");
         assertEquals(64904, response.getSendBufferSize(), "without multi-credit the write size is what it always was");
     }
@@ -1146,5 +1148,20 @@ class Smb2NegotiateResponseTest {
             throw new RuntimeException(e);
         }
         return ctx;
+    }
+
+    @Test
+    void oversizedTransferSettingStillFitsTheDirectTcpFrame() throws Exception {
+        setResponseAsReceived(response);
+        setPrivateField(response, "dialectRevision", 0x0300);
+        setPrivateField(response, "maxReadSize", 1 << 24);
+        setPrivateField(response, "maxWriteSize", 1 << 24);
+        setPrivateField(response, "maxTransactSize", 65536);
+        setPrivateField(response, "capabilities", Smb2Constants.SMB2_GLOBAL_CAP_LARGE_MTU);
+        when(mockConfig.getMaximumTransferSize()).thenReturn(Integer.MAX_VALUE);
+        when(mockRequest.getCapabilities()).thenReturn(Smb2Constants.SMB2_GLOBAL_CAP_LARGE_MTU);
+        assertTrue(response.isValid(mockContext, mockRequest));
+        assertEquals((1 << 24) - 4096, response.getReceiveBufferSize());
+        assertEquals((1 << 24) - 4096, response.getSendBufferSize());
     }
 }

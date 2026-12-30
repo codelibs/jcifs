@@ -14,6 +14,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.net.Socket;
 import java.util.concurrent.atomic.AtomicLong;
@@ -32,8 +34,12 @@ import org.codelibs.jcifs.smb.internal.smb1.com.ServerData;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComNegotiateResponse;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2Constants;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2EncryptionContext;
+import org.codelibs.jcifs.smb.internal.smb2.io.Smb2ReadResponse;
+import org.codelibs.jcifs.smb.internal.smb2.io.Smb2WriteRequest;
 import org.codelibs.jcifs.smb.internal.smb2.nego.EncryptionNegotiateContext;
 import org.codelibs.jcifs.smb.internal.smb2.nego.Smb2NegotiateResponse;
+import org.codelibs.jcifs.smb.internal.util.SMBUtil;
+import org.codelibs.jcifs.smb.util.Encdec;
 import org.codelibs.jcifs.smb.util.transport.Request;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -494,5 +500,46 @@ class SmbTransportImplTest {
         assertNotNull(s);
         assertTrue(s.contains("state="));
         assertTrue(s.contains(":445"));
+    }
+
+    @Test
+    void transfersLargerThanThePoolUseTemporaryBuffers() throws Exception {
+        final int size = 2 * 1024 * 1024;
+        final Smb2NegotiateResponse negotiated = mock(Smb2NegotiateResponse.class);
+        when(negotiated.getSendBufferSize()).thenReturn(size);
+        when(negotiated.getReceiveBufferSize()).thenReturn(size);
+        when(cfg.getMaximumBufferSize()).thenReturn(0x101000);
+        when(ctx.getBufferCache()).thenReturn(new BufferCacheImpl(1, 0x101000));
+        setField(transport, "smb2", true);
+        setField(transport, "negotiated", negotiated);
+        final ByteArrayOutputStream output = new ByteArrayOutputStream();
+        setField(transport, "out", output);
+        final Smb2WriteRequest write = new Smb2WriteRequest(cfg, new byte[16]);
+        write.setData(new byte[size], 0, size);
+        transport.doSend(write);
+        assertEquals(4 + write.size(), output.size());
+        assertEquals(write.size(), Encdec.dec_uint32be(output.toByteArray(), 0));
+
+        final byte[] frame = new byte[4 + Smb2ReadResponse.OVERHEAD + size];
+        Encdec.enc_uint32be(frame.length - 4, frame, 0);
+        frame[4] = (byte) 0xFE;
+        frame[5] = 'S';
+        frame[6] = 'M';
+        frame[7] = 'B';
+        SMBUtil.writeInt2(64, frame, 8);
+        SMBUtil.writeInt2(8, frame, 16);
+        SMBUtil.writeInt4(1, frame, 20);
+        SMBUtil.writeInt2(17, frame, 68);
+        frame[70] = Smb2ReadResponse.OVERHEAD;
+        SMBUtil.writeInt4(size, frame, 72);
+        frame[frame.length - 1] = 42;
+        setField(transport, "in", new ByteArrayInputStream(frame));
+        final byte[] read = new byte[size];
+        final Smb2ReadResponse response = new Smb2ReadResponse(cfg, read, 0);
+        assertEquals(0L, transport.peekKey());
+        transport.doRecv(response);
+        assertEquals(size, response.getDataLength());
+        assertEquals(42, read[size - 1]);
+        assertEquals(cfg.getMaximumBufferSize(), ctx.getBufferCache().getBuffer().length);
     }
 }

@@ -19,12 +19,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
+import java.util.Collections;
+import java.util.concurrent.Semaphore;
 
 import org.codelibs.jcifs.smb.Address;
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.Credentials;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2ReadRequest;
+import org.codelibs.jcifs.smb.util.transport.Request;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -97,5 +100,36 @@ class SmbTransportMultiCreditTest {
         final long second = this.transport.makeKey(read(0));
 
         assertEquals(1, second - first, "a connection without multi-credit charges zero and must still advance by one");
+    }
+
+    @Test
+    void requestCoversTheChargeEvenWhenTheWindowExceedsItsTarget() throws Exception {
+        when(this.configuration.getMaximumBufferSize()).thenReturn(0x101000);
+        try (SmbTransportImpl peer = new SmbTransportImpl(this.cifsContext, this.address, 445, null, 0, false) {
+            @Override
+            public boolean isDisconnected() {
+                return false;
+            }
+
+            @Override
+            protected void doSend(final Request request) {
+                final Smb2ReadRequest read = (Smb2ReadRequest) request;
+                read.getResponse().setCredit(2);
+                read.getResponse().received();
+            }
+        }) {
+            final Field smb2 = SmbTransportImpl.class.getDeclaredField("smb2");
+            smb2.setAccessible(true);
+            smb2.setBoolean(peer, true);
+            final Field field = SmbTransportImpl.class.getDeclaredField("credits");
+            field.setAccessible(true);
+            final Semaphore credits = (Semaphore) field.get(peer);
+            credits.release(599);
+            final Smb2ReadRequest request = read(16);
+            request.setReadLength(1048576);
+            peer.sendrecv(request, null, Collections.emptySet());
+            assertEquals(16, request.getCredit());
+            assertEquals(600 - 16 + 2, credits.availablePermits());
+        }
     }
 }

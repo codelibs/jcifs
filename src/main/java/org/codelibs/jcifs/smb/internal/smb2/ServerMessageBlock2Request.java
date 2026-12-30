@@ -142,7 +142,8 @@ public abstract class ServerMessageBlock2Request<T extends ServerMessageBlock2Re
         return 1;
     }
 
-    private static final int CREDIT_PAYLOAD_UNIT = 65536;
+    /** Payload bytes covered by one SMB2 credit. */
+    protected static final int CREDIT_PAYLOAD_UNIT = 65536;
 
     /**
      * What a payload of the given size costs in credits.

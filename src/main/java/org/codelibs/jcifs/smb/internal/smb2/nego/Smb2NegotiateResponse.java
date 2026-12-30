@@ -324,6 +324,11 @@ public class Smb2NegotiateResponse extends ServerMessageBlock2Response implement
 
         // Filter out unsupported capabilities
         this.commonCapabilities = r.getCapabilities() & this.capabilities;
+        // The client may offer SMB 2.1 or later and still settle on SMB 2.0.2.
+        // CreditCharge is reserved on that dialect even if the server echoed LARGE_MTU.
+        if (!selected.atLeast(DialectVersion.SMB210)) {
+            this.commonCapabilities &= ~Smb2Constants.SMB2_GLOBAL_CAP_LARGE_MTU;
+        }
 
         if ((this.commonCapabilities & Smb2Constants.SMB2_GLOBAL_CAP_ENCRYPTION) != 0) {
             this.supportsEncryption = tc.getConfig().isEncryptionEnabled();
@@ -339,7 +344,7 @@ public class Smb2NegotiateResponse extends ServerMessageBlock2Response implement
             // the capability rather than off the size the server offered, because a server offers a large size
             // whether or not it granted multi-credit - Samba offers 8 MiB either way - and without the capability
             // there are no credits to pay for a transfer that large.
-            final int transferCeiling = tc.getConfig().getMaximumTransferSize();
+            final int transferCeiling = Math.min(tc.getConfig().getMaximumTransferSize(), Smb2Constants.MAX_TRANSFER_SIZE);
             this.maxReadSize = Math.min(transferCeiling, this.maxReadSize) & ~0x7;
             this.maxWriteSize = Math.min(transferCeiling, this.maxWriteSize) & ~0x7;
         } else {
@@ -632,7 +637,11 @@ public class Smb2NegotiateResponse extends ServerMessageBlock2Response implement
             // request that charges for more than one credit. It stays zero unless both ends agreed on it.
             return;
         }
-        smb2Request.setCreditCharge(smb2Request.getCreditCost());
+        // Each command has its own header and consumes its own range of message ids,
+        // even if the transport later splits the chain into separate sends.
+        for (ServerMessageBlock2Request<?> part = smb2Request; part != null; part = part.getNext()) {
+            part.setCreditCharge(part.getCreditCost());
+        }
     }
 
     /**

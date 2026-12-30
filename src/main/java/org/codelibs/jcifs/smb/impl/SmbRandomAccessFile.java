@@ -270,7 +270,8 @@ public class SmbRandomAccessFile implements SmbRandomAccess {
                     final Smb2ReadRequest request = new Smb2ReadRequest(th.getConfig(), fh.getFileId(), b, off);
                     request.setOffset(this.fp);
                     request.setReadLength(r);
-                    request.setRemainingBytes(len);
+                    request.setAllowCreditAdjustment(this.file.getType() == SmbConstants.TYPE_FILESYSTEM);
+                    request.setRemainingBytes(len - r);
                     if (th.isCompressionNegotiated()) {
                         request.setReadFlags(Smb2ReadRequest.SMB2_READFLAG_REQUEST_COMPRESSED);
                     }
