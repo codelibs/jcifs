@@ -16,9 +16,12 @@
 package org.codelibs.jcifs.smb.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.lang.reflect.Field;
 
 import org.codelibs.jcifs.smb.Address;
@@ -26,10 +29,13 @@ import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.Credentials;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2WriteRequest;
+import org.codelibs.jcifs.smb.util.Encdec;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -99,5 +105,46 @@ class SmbTransportFramingTest {
         final int length = (frame[1] & 0xFF) << 16 | (frame[2] & 0xFF) << 8 | frame[3] & 0xFF;
         assertEquals(0, frame[0], "a session message starts with a zero type byte");
         assertEquals(65536, length, "the session message length is 24 bits wide, so 65536 must survive it intact");
+    }
+
+    private static byte[] frame(final int size, final int mid, final boolean smb2) {
+        final byte[] frame = new byte[size + 4];
+        Encdec.enc_uint32be(size, frame, 0);
+        frame[4] = (byte) (smb2 ? 0xFE : 0xFF);
+        frame[5] = 'S';
+        frame[6] = 'M';
+        frame[7] = 'B';
+        if (smb2) {
+            Encdec.enc_uint64le(mid, frame, 28);
+        } else {
+            Encdec.enc_uint16le((short) mid, frame, 34);
+        }
+        return frame;
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "65536, 65536, true", "1048656, 4096, true", "65537, 0, true", "1024, 7, false" })
+    void skippingConsumesOnlyOneFrame(final int size, final int skipLimit, final boolean smb2) throws Exception {
+        set("smb2", smb2);
+        this.written.write(frame(size, 10, smb2));
+        this.written.write(frame(80, 11, smb2));
+        final ByteArrayInputStream input = new ByteArrayInputStream(this.written.toByteArray()) {
+            @Override
+            public long skip(final long count) {
+                return super.skip(Math.min(count, skipLimit));
+            }
+        };
+        set("in", input);
+        assertEquals(10L, this.transport.peekKey());
+        this.transport.doSkip(10L);
+        assertEquals(84, input.available());
+        assertEquals(11L, this.transport.peekKey());
+    }
+
+    @Test
+    void truncatedSkippedReplyFails() throws Exception {
+        set("in", new ByteArrayInputStream(frame(65536, 10, true), 0, 100));
+        assertEquals(10L, this.transport.peekKey());
+        assertThrows(EOFException.class, () -> this.transport.doSkip(10L));
     }
 }

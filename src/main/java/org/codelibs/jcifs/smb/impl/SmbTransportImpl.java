@@ -1540,8 +1540,18 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
      * Skips message bytes in the decrypted transform payload when one is being dispatched, otherwise in the socket.
      */
     private void skipMessageBytes(final long count) throws IOException {
-        if (this.transformPayload == null) {
-            this.in.skip(count);
+        if (!isDispatchingTransformed()) {
+            long remaining = count;
+            while (remaining > 0) {
+                final long skipped = this.in.skip(remaining);
+                if (skipped > 0) {
+                    remaining -= skipped;
+                } else if (this.in.read() < 0) {
+                    throw new EOFException("Truncated SMB message");
+                } else {
+                    remaining--;
+                }
+            }
             return;
         }
         this.transformPayloadOffset = (int) Math.min(this.transformPayload.length, this.transformPayloadOffset + count);
@@ -1734,42 +1744,36 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
 
     private void doSkip0(final Long key) throws IOException {
         synchronized (this.inLock) {
-            final int size = Encdec.dec_uint16be(this.sbuf, 2) & 0xFFFF;
-            if (size < 33 || 4 + size > this.getContext().getConfig().getReceiveBufferSize()) {
-                /* log message? */
-                log.warn("Flusing stream input");
-                if (!isDispatchingTransformed()) {
-                    this.in.skip(this.in.available());
-                }
-            } else {
-                final Response notification = createNotification(key);
-                if (notification != null) {
-                    log.debug("Parsing notification");
-                    // Only a message that is not part of a compound chain is read in full before it is decoded. In a
-                    // chain, decoding stops with the rest of the chain still unread, so a failure there has to stay
-                    // fatal - carrying on would read every later message from the wrong offset.
-                    final boolean standalone = !this.isSMB2() || Encdec.dec_uint32le(this.sbuf, 4 + 20) == 0;
-                    try {
-                        doRecv(notification);
-                        handleNotification(notification);
-                    } catch (final SMBProtocolDecodingException | RuntimeException e) {
-                        if (!standalone) {
-                            throw e;
-                        }
-                        // The whole message is read before it is decoded, so the stream is already at the next one
-                        // and only this notification is lost. Nothing is waiting on it, whereas failing here would
-                        // take down the connection along with every request in flight on every session sharing it.
-                        log.warn("Ignoring a notification that could not be handled", e);
-                    }
-                    return;
-                }
-                log.warn("Skipping message " + key);
-                if (this.isSMB2()) {
-                    skipMessageBytes(size - Smb2Constants.SMB2_HEADER_LENGTH);
-                } else {
-                    skipMessageBytes(size - SmbConstants.SMB1_HEADER_LENGTH);
-                }
+            // peekKey has already consumed the header. Only discard the remainder of this frame,
+            // even if the socket also holds data for subsequent requests.
+            final int size = Encdec.dec_uint32be(this.sbuf, 0) & 0xFFFFFF;
+            final int headerSize = this.smb2 ? Smb2Constants.SMB2_HEADER_LENGTH : SmbConstants.SMB1_HEADER_LENGTH;
+            if (size < headerSize) {
+                throw new IOException("Invalid payload size: " + size);
             }
+            final Response notification = createNotification(key);
+            if (notification != null) {
+                log.debug("Parsing notification");
+                // Only a message that is not part of a compound chain is read in full before it is decoded. In a
+                // chain, decoding stops with the rest of the chain still unread, so a failure there has to stay
+                // fatal - carrying on would read every later message from the wrong offset.
+                final boolean standalone = !this.smb2 || Encdec.dec_uint32le(this.sbuf, 4 + 20) == 0;
+                try {
+                    doRecv(notification);
+                    handleNotification(notification);
+                } catch (final SMBProtocolDecodingException | RuntimeException e) {
+                    if (!standalone) {
+                        throw e;
+                    }
+                    // The whole message is read before it is decoded, so the stream is already at the next one
+                    // and only this notification is lost. Nothing is waiting on it, whereas failing here would
+                    // take down the connection along with every request in flight on every session sharing it.
+                    log.warn("Ignoring a notification that could not be handled", e);
+                }
+                return;
+            }
+            log.warn("Skipping message {}", key);
+            skipMessageBytes(size - headerSize);
         }
     }
 
