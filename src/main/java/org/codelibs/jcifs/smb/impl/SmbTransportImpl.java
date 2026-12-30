@@ -1064,11 +1064,9 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
         while (curHead != null) {
             CommonServerMessageBlockRequest nextHead = null;
             int totalSize = 0;
-            int n = 0;
             CommonServerMessageBlockRequest last = null;
             CommonServerMessageBlockRequest chain = curHead;
             while (chain != null) {
-                n++;
                 final int size = chain.size();
                 final int cost = chain.getCreditCost();
                 final CommonServerMessageBlockRequest next = chain.getNext();
@@ -1121,7 +1119,14 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 }
             }
 
-            final int reqCredits = Math.max(1, this.desiredCredits - this.credits.availablePermits() - n + 1);
+            // Request at least the cost of the commands actually sent, including after a split.
+            int n = 0;
+            int totalCost = 0;
+            for (CommonServerMessageBlockRequest part = curHead; part != null; part = part.getNext()) {
+                n++;
+                totalCost += part.getCreditCost();
+            }
+            final int reqCredits = Math.max(totalCost, this.desiredCredits - this.credits.availablePermits() - n + 1);
             if (log.isTraceEnabled()) {
                 log.trace("Request credits " + reqCredits);
             }

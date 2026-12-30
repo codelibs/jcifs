@@ -637,7 +637,11 @@ public class Smb2NegotiateResponse extends ServerMessageBlock2Response implement
             // request that charges for more than one credit. It stays zero unless both ends agreed on it.
             return;
         }
-        smb2Request.setCreditCharge(smb2Request.getCreditCost());
+        // Each command has its own header and consumes its own range of message ids,
+        // even if the transport later splits the chain into separate sends.
+        for (ServerMessageBlock2Request<?> part = smb2Request; part != null; part = part.getNext()) {
+            part.setCreditCharge(part.getCreditCost());
+        }
     }
 
     /**

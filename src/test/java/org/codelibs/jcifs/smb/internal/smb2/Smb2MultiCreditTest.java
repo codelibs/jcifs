@@ -143,4 +143,22 @@ class Smb2MultiCreditTest {
             }
         };
     }
+
+    @Test
+    void compoundCommandsKeepTheirIndividualChargesWhenSplit() {
+        final Smb2ReadRequest first = new Smb2ReadRequest(this.mockConfig, FILE_ID, new byte[0], 0);
+        first.setReadLength(65536);
+        final Smb2ReadRequest second = new Smb2ReadRequest(this.mockConfig, FILE_ID, new byte[0], 0);
+        second.setReadLength(1048576);
+        first.chain(second);
+        negotiated(false).setupRequest(first);
+        assertEquals(0, second.getCreditCharge());
+        negotiated(true).setupRequest(first);
+        final byte[] wire = new byte[first.size() + second.size()];
+        first.encode(wire, 0);
+        assertEquals(1, SMBUtil.readInt2(wire, 6));
+        assertEquals(16, SMBUtil.readInt2(wire, first.size() + 6));
+        first.split();
+        assertEquals(16, second.getCreditCharge());
+    }
 }
