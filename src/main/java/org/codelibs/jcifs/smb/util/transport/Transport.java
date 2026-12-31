@@ -402,7 +402,8 @@ public abstract class Transport implements Runnable, AutoCloseable {
         Request curReq = request;
         while (curResp != null) {
             synchronized (curResp) {
-                // the connection may have failed before the caller got here, and then nothing is left to wake a wait
+                // The connection, or the decoding of the reply, may have failed before the caller got here, and then
+                // nothing is left to wake a wait. A failed SMB2 reply also reads as received.
                 if (curResp.getException() != null) {
                     throw new TransportException(this.name + " error reading response to " + curReq, curResp.getException());
                 }
@@ -413,7 +414,8 @@ public abstract class Transport implements Runnable, AutoCloseable {
                             continue;
                         }
 
-                        if (curResp.isError()) {
+                        // an SMB1 response records the failure without being marked as in error
+                        if (curResp.isError() || curResp.getException() != null) {
                             throw new TransportException(this.name + " error reading response to " + curReq, curResp.getException());
                         }
                         if (isDisconnected() && this.state != 5) {
