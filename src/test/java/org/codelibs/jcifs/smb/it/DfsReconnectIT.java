@@ -188,15 +188,33 @@ class DfsReconnectIT extends AbstractSmbIT {
     }
 
     @Test
-    @DisplayName("a child of the namespace whose first target is down stays on the next one")
-    void childOfTheNamespaceStaysOnTheTargetThatAnswers() throws Exception {
+    @DisplayName("a link whose first target tried is down is followed to the one that answers, from then on")
+    void targetThatAnswersIsUsedFromThenOn() throws Exception {
         final CIFSContext context = server().context();
 
-        try (SmbFile namespace = new SmbFile(server().url(server().dfsRoot()), context); SmbFile link = child(namespace, "multi/")) {
-            for (int i = 0; i < 2; i++) {
-                final List<String> names = names(link);
-                assertTrue(names.contains("target.txt"), "the reachable target should be listed, got " + names);
+        try (SmbFile namespace = new SmbFile(server().url(server().dfsRoot()), context);
+                SmbFile listed = child(namespace, "failover/");
+                SmbFile named = new SmbFile(server().url(server().dfsRoot(), "failover/"), context)) {
+            for (final SmbFile link : List.of(named, listed)) {
+                for (int i = 0; i < 2; i++) {
+                    final List<String> names = names(link);
+                    assertTrue(names.contains("target.txt"), "the reachable target should be listed, got " + names);
+                }
+                try (SmbFile file = new SmbFile(link, "target.txt"); InputStream in = file.getInputStream()) {
+                    assertEquals("target file contents\n", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                }
             }
+        }
+    }
+
+    @Test
+    @DisplayName("a link is followed below a namespace that is not the first target tried")
+    void linkBelowTheNamespaceThatAnswersIsFollowed() throws Exception {
+        final CIFSContext context = server().context();
+
+        try (SmbFile file = new SmbFile(server().url(server().dfsRoot(), "failoverroot/link/target.txt"), context);
+                InputStream in = file.getInputStream()) {
+            assertEquals("target file contents\n", new String(in.readAllBytes(), StandardCharsets.UTF_8));
         }
     }
 

@@ -682,10 +682,7 @@ class SmbTreeConnection {
                             SmbTreeImpl ct = connectTree(loc, host, share, trans, uct, dr)) {
 
                         if (dr != null) {
-                            ct.setTreeReferral(dr, path);
-                            if (dr != start) {
-                                dr.unwrap(DfsReferralDataInternal.class).replaceCache();
-                            }
+                            useReferral(loc, ct, dr, start, referral != null, path);
                         }
                         switchTree(ct);
                         return new SmbTreeHandleImpl(loc, this);
@@ -699,10 +696,7 @@ class SmbTreeConnection {
                         SmbTreeImpl uct = smbSession.getSmbTree(share, null).unwrap(SmbTreeImpl.class);
                         SmbTreeImpl ct = connectTree(loc, host, share, trans, uct, dr)) {
                     if (dr != null) {
-                        ct.setTreeReferral(dr, path);
-                        if (dr != start) {
-                            dr.unwrap(DfsReferralDataInternal.class).replaceCache();
-                        }
+                        useReferral(loc, ct, dr, start, referral != null, path);
                     }
                     switchTree(ct);
                     return new SmbTreeHandleImpl(loc, this);
@@ -717,6 +711,21 @@ class SmbTreeConnection {
             }
         } while (dr != start);
         throw last;
+    }
+
+    /*
+     * Records on the tree the target of a link that answered. With turnedOver, the location already names a target of
+     * that link, which need not be this one.
+     */
+    private static void useReferral(final SmbResourceLocatorImpl loc, final SmbTreeImpl tree, final DfsReferralData used,
+            final DfsReferralData first, final boolean turnedOver, final String path) throws CIFSException {
+        tree.setTreeReferral(used, path);
+        if (used != first) {
+            used.unwrap(DfsReferralDataInternal.class).replaceCache();
+        }
+        if (turnedOver) {
+            loc.handleDFSReferral(used, null);
+        }
     }
 
     /**
@@ -931,6 +940,13 @@ class SmbTreeConnection {
             }
             try (SmbTreeHandleImpl nt = connectHost(loc, session.getTargetHost(), dr)) {
                 log.debug("Switched tree");
+                if (request != null && !referral.equals(loc.getDfsReferral())) {
+                    // another target of the link answered, and the request has to name that one
+                    final String unc = loc.getUNCPath();
+                    final String answered = dunc.endsWith("\\") && !unc.endsWith("\\") ? unc + "\\" : unc;
+                    request.setPath(answered);
+                    setReferredPath(loc, request, answered);
+                }
                 return;
             } catch (final IOException e) {
                 log.debug("Failed to connect tree", e);
