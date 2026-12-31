@@ -18,6 +18,7 @@
 
 package org.codelibs.jcifs.smb.internal.smb1;
 
+import org.codelibs.jcifs.smb.impl.NtStatus;
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.RuntimeCIFSException;
 import org.codelibs.jcifs.smb.SmbConstants;
@@ -1019,7 +1020,8 @@ public abstract class ServerMessageBlock implements CommonServerMessageBlockRequ
         // a request that is sent again reuses its response, which must not still carry the last attempt's failure
         this.isError = false;
         this.exception = null;
-        this.digest = null;
+        // the digest stays: it is set for the reply before the request is sent, which is when this runs
+        this.verifyFailed = false;
         this.uid = 0;
         this.tid = 0xFFFF;
     }
@@ -1050,12 +1052,15 @@ public abstract class ServerMessageBlock implements CommonServerMessageBlockRequ
          * field of the SMB Header SHOULD<226> be set to the SecuritySignature received in the
          * SMB_COM_SESSION_SETUP_ANDX Request (section 2.2.4.53.1).
          */
-        if (this.digest != null && getErrorCode() == 0) {
-            final boolean verify = this.digest.verify(buffer, i, size, 0, this);
-            this.verifyFailed = verify;
-            return !verify;
+        if (this.digest == null) {
+            return true;
         }
-        return true;
+        final boolean failed = this.digest.verify(buffer, i, size, 0, this);
+        // kept from one message of a transaction reply to the next
+        this.verifyFailed |= failed;
+        // A server need not sign an error reply, so only a reply whose data decoding hands on fails here. The transport
+        // fails any other reply that did not verify, unless its status fails the call anyway.
+        return !failed || getErrorCode() != 0 && getErrorCode() != NtStatus.NT_STATUS_BUFFER_OVERFLOW;
     }
 
     /**

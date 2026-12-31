@@ -26,7 +26,6 @@ import org.codelibs.jcifs.smb.impl.SmbException;
 import org.codelibs.jcifs.smb.impl.SmbTransportInternal;
 import org.codelibs.jcifs.smb.internal.CommonServerMessageBlock;
 import org.codelibs.jcifs.smb.internal.SMBSigningDigest;
-import org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndXResponse;
 import org.codelibs.jcifs.smb.internal.smb1.trans.nt.SmbComNtCancel;
 import org.codelibs.jcifs.smb.internal.util.SMBUtil;
 import org.codelibs.jcifs.smb.util.Crypto;
@@ -43,6 +42,7 @@ public class SMB1SigningDigest implements SMBSigningDigest {
 
     private static final Logger log = LoggerFactory.getLogger(SMB1SigningDigest.class);
 
+    /** One per connection, and used by the sender and the receiver, so sign() and verify() are synchronized. */
     private final MessageDigest digest;
     private byte[] macSigningKey;
     private boolean bypass = false;
@@ -201,7 +201,7 @@ public class SMB1SigningDigest implements SMBSigningDigest {
      *      org.codelibs.jcifs.smb.internal.CommonServerMessageBlock)
      */
     @Override
-    public void sign(final byte[] data, final int offset, final int length, final CommonServerMessageBlock request,
+    public synchronized void sign(final byte[] data, final int offset, final int length, final CommonServerMessageBlock request,
             final CommonServerMessageBlock response) {
         if (log.isTraceEnabled()) {
             log.trace("Signing with seq " + this.signSequence);
@@ -243,15 +243,10 @@ public class SMB1SigningDigest implements SMBSigningDigest {
      * @see org.codelibs.jcifs.smb.internal.SMBSigningDigest#verify(byte[], int, int, int, org.codelibs.jcifs.smb.internal.CommonServerMessageBlock)
      */
     @Override
-    public boolean verify(final byte[] data, final int offset, final int l, final int extraPad, final CommonServerMessageBlock m) {
+    public synchronized boolean verify(final byte[] data, final int offset, final int l, final int extraPad,
+            final CommonServerMessageBlock m) {
 
         final ServerMessageBlock msg = (ServerMessageBlock) m;
-
-        if ((msg.getFlags2() & SmbConstants.FLAGS2_SECURITY_SIGNATURES) == 0) {
-            // signature requirements need to be checked somewhere else
-            log.warn("Expected signed response, but is not signed");
-            return false;
-        }
 
         update(this.macSigningKey, 0, this.macSigningKey.length);
         int index = offset;
@@ -261,17 +256,7 @@ public class SMB1SigningDigest implements SMBSigningDigest {
         SMBUtil.writeInt4(msg.getSignSeq(), sequence, 0);
         update(sequence, 0, sequence.length);
         index += 8;
-        if (msg.getCommand() == ServerMessageBlock.SMB_COM_READ_ANDX) {
-            /*
-             * SmbComReadAndXResponse reads directly from the stream into separate byte[] b.
-             */
-            final SmbComReadAndXResponse raxr = (SmbComReadAndXResponse) msg;
-            final int length = msg.getLength() - raxr.getDataLength();
-            update(data, index, length - SmbConstants.SIGNATURE_OFFSET - 8);
-            update(raxr.getData(), raxr.getOffset(), raxr.getDataLength());
-        } else {
-            update(data, index, msg.getLength() - SmbConstants.SIGNATURE_OFFSET - 8);
-        }
+        update(data, index, msg.getLength() - SmbConstants.SIGNATURE_OFFSET - 8);
         final byte[] signature = digest();
         for (int i = 0; i < 8; i++) {
             if (signature[i] != data[offset + SmbConstants.SIGNATURE_OFFSET + i]) {
