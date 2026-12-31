@@ -939,6 +939,9 @@ class SmbTreeConnection {
         switchTree(null);
         try {
             connectHost(loc, loc.getServer()).close();
+        } catch (final CIFSException e) {
+            // as it is: the caller retries a lost connection and tells a refused login apart by its type
+            throw e;
         } catch (final IOException e) {
             throw new CIFSException("Failed to connect to " + loc.getServer(), e);
         }

@@ -16,6 +16,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -334,6 +335,17 @@ class SmbTreeConnectionTest {
         assertThrows(CIFSException.class, () -> c.ensureDFSResolved(loc, pathRequest()));
 
         verify(c).connectHost(loc, "server");
+    }
+
+    @Test
+    @DisplayName("a failure to connect from the URL is reported as it is")
+    void ensureDFSResolved_urlRefusesTheCredentials_reportsThat() throws Exception {
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/file"));
+        final SmbTreeConnection c = referredConnection(loc, "share", "elsewhere");
+        final SmbAuthException refused = new SmbAuthException("refused");
+        doThrow(refused).when(c).connectHost(loc, "server");
+
+        assertSame(refused, assertThrows(CIFSException.class, () -> c.ensureDFSResolved(loc, pathRequest())));
     }
 
     /** Makes connecting the URL's server put the given tree on the connection. */
