@@ -483,6 +483,10 @@ class TransportTest {
     void lossIsReportedToACallerHoldingTheTransport(final Response response, final boolean endOfStream) throws Exception {
         final LostWhileHeldTransport connection = new LostWhileHeldTransport(endOfStream);
         connection.connect(5000);
+        // the receiver starts on its own thread, and the request must not be sent before it reads
+        while (connection.receiver == null) {
+            Thread.onSpinWait();
+        }
 
         // session setup and tree connect wait for their replies like this
         synchronized (connection) {
