@@ -621,7 +621,10 @@ public class SmbRandomAccessFile implements SmbRandomAccess {
 
         for (int i = 0; i < len; i++) {
             ch = str.charAt(i);
-            size += ch > 0x07F ? ch > 0x7FF ? 3 : 2 : 1;
+            size += ch >= 0x0001 && ch <= 0x007F ? 1 : ch > 0x07FF ? 3 : 2;
+        }
+        if (size > 0xFFFF) {
+            throw new SmbException("String too long for writeUTF: " + size + " bytes");
         }
         dst = new byte[size];
         writeShort(size);

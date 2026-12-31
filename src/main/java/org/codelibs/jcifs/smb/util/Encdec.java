@@ -457,18 +457,18 @@ public final class Encdec {
             if (ch < 0x80) {
                 uni[ui] = (char) ch;
             } else if ((ch & 0xE0) == 0xC0) {
-                if (slim - si < 2) {
+                if (slim - si < 1) {
                     break;
                 }
                 uni[ui] = (char) ((ch & 0x1F) << 6);
                 ch = src[si] & 0xFF;
                 si++;
                 uni[ui] |= ch & 0x3F;
-                if ((ch & 0xC0) != 0x80 || uni[ui] < 0x80) {
+                if ((ch & 0xC0) != 0x80 || uni[ui] < 0x80 && uni[ui] != 0) {
                     throw new IOException("Invalid UTF-8 sequence");
                 }
             } else if ((ch & 0xF0) == 0xE0) {
-                if (slim - si < 3) {
+                if (slim - si < 2) {
                     break;
                 }
                 uni[ui] = (char) ((ch & 0x0F) << 12);
