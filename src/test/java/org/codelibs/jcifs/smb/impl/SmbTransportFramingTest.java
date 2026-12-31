@@ -144,6 +144,23 @@ class SmbTransportFramingTest {
         assertSame(refused, failure.getCause());
     }
 
+    @Test
+    @DisplayName("an encrypted request whose session went with the connection is reported as a lost connection")
+    void encryptedRequestOfADroppedSessionIsATransportFailure() throws Exception {
+        final Smb2EchoRequest request = new Smb2EchoRequest(this.configuration);
+        request.setSessionId(1);
+        request.setEncrypt(true);
+
+        try (SmbTransportImpl gone = new SmbTransportImpl(this.cifsContext, this.address, 445, null, 0, false) {
+            @Override
+            public boolean isDisconnected() {
+                return true;
+            }
+        }) {
+            assertThrows(TransportException.class, () -> gone.doSend(request));
+        }
+    }
+
     private static byte[] frame(final int size, final int mid, final boolean smb2) {
         final byte[] frame = new byte[size + 4];
         Encdec.enc_uint32be(size, frame, 0);

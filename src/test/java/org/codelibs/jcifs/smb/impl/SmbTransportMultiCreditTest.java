@@ -16,18 +16,28 @@
 package org.codelibs.jcifs.smb.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.concurrent.Semaphore;
 
 import org.codelibs.jcifs.smb.Address;
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.Credentials;
+import org.codelibs.jcifs.smb.internal.fscc.FileRenameInformation2;
+import org.codelibs.jcifs.smb.internal.smb2.Smb2Constants;
+import org.codelibs.jcifs.smb.internal.smb2.create.Smb2CloseRequest;
+import org.codelibs.jcifs.smb.internal.smb2.create.Smb2CreateRequest;
+import org.codelibs.jcifs.smb.internal.smb2.info.Smb2SetInfoRequest;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2ReadRequest;
 import org.codelibs.jcifs.smb.util.transport.Request;
+import org.codelibs.jcifs.smb.util.transport.TransportException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -131,5 +141,49 @@ class SmbTransportMultiCreditTest {
             assertEquals(16, request.getCredit());
             assertEquals(600 - 16 + 2, credits.availablePermits());
         }
+    }
+
+    @Test
+    @DisplayName("a request that failed after being cut into parts is whole again")
+    void requestSentInPartsIsWholeAfterAFailure() throws Exception {
+        when(this.configuration.getMaximumBufferSize()).thenReturn(0x101000);
+        final Smb2CreateRequest create = new Smb2CreateRequest(this.configuration, "\\file");
+        final Smb2SetInfoRequest setInfo = new Smb2SetInfoRequest(this.configuration);
+        final Smb2CloseRequest close = new Smb2CloseRequest(this.configuration, "\\file");
+        setInfo.setFileInformation(new FileRenameInformation2("renamed", false));
+        create.chain(setInfo);
+        setInfo.chain(close);
+
+        // the configuration allows no compounding, so each part goes on its own, and the second one fails
+        try (SmbTransportImpl peer = new SmbTransportImpl(this.cifsContext, this.address, 445, null, 0, false) {
+            @Override
+            public boolean isDisconnected() {
+                return false;
+            }
+
+            @Override
+            protected void doSend(final Request request) throws IOException {
+                if (request != create) {
+                    throw new TransportException("lost");
+                }
+                create.getResponse().received();
+            }
+        }) {
+            final Field smb2 = SmbTransportImpl.class.getDeclaredField("smb2");
+            smb2.setAccessible(true);
+            smb2.setBoolean(peer, true);
+            final Field credits = SmbTransportImpl.class.getDeclaredField("credits");
+            credits.setAccessible(true);
+            ((Semaphore) credits.get(peer)).release(8);
+
+            assertThrows(TransportException.class, () -> peer.sendrecv(create, null, EnumSet.noneOf(RequestParam.class)));
+        }
+
+        assertSame(setInfo, create.getNext());
+        assertSame(close, setInfo.getNext());
+        // and names the file the way it did, not by the id that attempt was given
+        final Field fileId = setInfo.getClass().getDeclaredField("fileId");
+        fileId.setAccessible(true);
+        assertSame(Smb2Constants.UNSPECIFIED_FILEID, fileId.get(setInfo));
     }
 }
