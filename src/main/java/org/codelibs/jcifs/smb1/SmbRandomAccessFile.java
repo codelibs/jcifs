@@ -168,7 +168,6 @@ public class SmbRandomAccessFile implements DataOutput, DataInput {
                 throw new SmbException("EOF");
             }
             n += count;
-            fp += count;
         } while (n < len);
     }
 
