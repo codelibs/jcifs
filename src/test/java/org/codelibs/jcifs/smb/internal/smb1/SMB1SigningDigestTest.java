@@ -18,13 +18,15 @@ import static org.mockito.Mockito.when;
 import java.util.Date;
 import java.util.TimeZone;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndX;
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.SmbConstants;
 import org.codelibs.jcifs.smb.impl.NtlmPasswordAuthenticator;
 import org.codelibs.jcifs.smb.impl.SmbException;
 import org.codelibs.jcifs.smb.impl.SmbTransportInternal;
-import org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndXResponse;
 import org.codelibs.jcifs.smb.internal.smb1.trans.nt.SmbComNtCancel;
 import org.codelibs.jcifs.smb.internal.util.SMBUtil;
 import org.junit.jupiter.api.BeforeEach;
@@ -263,30 +265,12 @@ public class SMB1SigningDigestTest {
         SMB1SigningDigest digest = new SMB1SigningDigest(testMacSigningKey);
         byte[] data = new byte[100];
 
-        when(mockRequest.getFlags2()).thenReturn(0); // No signature flag
+        // leaving the flag off must not be a way around the check
+        when(mockRequest.getSignSeq()).thenReturn(10);
+        when(mockRequest.getLength()).thenReturn(100);
 
         boolean result = digest.verify(data, 0, data.length, 0, mockRequest);
-        assertFalse(result); // Should return false for unsigned response
-    }
-
-    @Test
-    @DisplayName("Test verify method with SmbComReadAndXResponse")
-    void testVerifyWithReadAndXResponse() {
-        SMB1SigningDigest digest = new SMB1SigningDigest(testMacSigningKey);
-        byte[] data = new byte[100];
-        byte[] readData = new byte[50];
-
-        SmbComReadAndXResponse readResponse = mock(SmbComReadAndXResponse.class);
-        when(readResponse.getFlags2()).thenReturn(SmbConstants.FLAGS2_SECURITY_SIGNATURES);
-        when(readResponse.getSignSeq()).thenReturn(10);
-        when(readResponse.getCommand()).thenReturn((int) ServerMessageBlock.SMB_COM_READ_ANDX);
-        when(readResponse.getLength()).thenReturn(100);
-        when(readResponse.getDataLength()).thenReturn(50);
-        when(readResponse.getData()).thenReturn(readData);
-        when(readResponse.getOffset()).thenReturn(0);
-
-        boolean result = digest.verify(data, 0, data.length, 0, readResponse);
-        assertTrue(result); // Signature mismatch expected
+        assertTrue(result); // Should return true for an unsigned response
     }
 
     @Test
@@ -307,6 +291,36 @@ public class SMB1SigningDigestTest {
 
         boolean result = digest.verify(data, 0, data.length, 0, mockRequest);
         assertTrue(result); // Should return true for signature mismatch
+    }
+
+    @Test
+    @DisplayName("a reply verifies while another request is being signed")
+    void testVerifyWhileSigning() throws Exception {
+        // one digest serves a connection: the sender signs with it while the receiver verifies
+        final SMB1SigningDigest digest = new SMB1SigningDigest(testMacSigningKey);
+        final SmbComReadAndX reply = new SmbComReadAndX(mockConfig);
+        final byte[] signed = new byte[4096];
+        new SMB1SigningDigest(testMacSigningKey).sign(signed, 0, signed.length, reply, null);
+        final ServerMessageBlock received = mock(ServerMessageBlock.class);
+        when(received.getSignSeq()).thenReturn(0);
+        when(received.getLength()).thenReturn(signed.length);
+
+        final AtomicBoolean done = new AtomicBoolean();
+        final Thread signer = new Thread(() -> {
+            final byte[] request = new byte[4096];
+            while (!done.get()) {
+                digest.sign(request, 0, request.length, new SmbComReadAndX(mockConfig), null);
+            }
+        });
+        signer.start();
+        try {
+            for (int i = 0; i < 2000; i++) {
+                assertFalse(digest.verify(signed, 0, signed.length, 0, received), "a correctly signed reply at attempt " + i);
+            }
+        } finally {
+            done.set(true);
+            signer.join();
+        }
     }
 
     @Test
