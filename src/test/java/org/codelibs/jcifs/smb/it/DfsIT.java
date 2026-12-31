@@ -30,9 +30,11 @@ import java.util.UUID;
 
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.CloseableIterator;
+import org.codelibs.jcifs.smb.DialectVersion;
 import org.codelibs.jcifs.smb.SmbResource;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.it.env.RequiresDfs;
+import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -163,6 +165,85 @@ class DfsIT extends AbstractSmbIT {
             assertFalse(direct.exists(), "the listed file should be gone");
         }
         assertTrue(this.decoy.exists(), "the file at the top of the share must not be deleted in its place");
+    }
+
+    // A share that is in DFS itself is sent the full path, so it has to be the path on that share. The link
+    // "interlink" leads to the second root, "dfs2".
+
+    @Test
+    @DisplayName("files behind a link to another root are those of that root")
+    void filesBehindALinkToAnotherRootAreThatRootsOwn() throws Exception {
+        final CIFSContext context = server().context();
+        // a directory of the root named like the link: the path of the namespace, taken on that root, leads into it
+        final String fileName = fileAndDecoyOnSecondRoot(context, "interlink");
+
+        assertEquals("decoy", read(context, dfsPath("interlink") + fileName));
+        try (SmbFile viaDfs = new SmbFile(dfsPath("interlink") + fileName, context); OutputStream out = viaDfs.getOutputStream()) {
+            out.write("written".getBytes(StandardCharsets.UTF_8));
+        }
+        assertEquals("written", read(context, server().url("dfs2", fileName)));
+        assertEquals("real", read(context, server().url("dfs2", "interlink/" + fileName)));
+    }
+
+    @Test
+    @DisplayName("a path on another root is not shortened after a link led to it")
+    void pathOnAnotherRootIsNotShortenedAfterALinkLedThere() throws Exception {
+        final CIFSContext context = server().context();
+        // as long as the link's name, so that cutting one off would leave the path of the file at the top
+        final String dirName = UUID.randomUUID().toString().substring(0, "interlink".length());
+        final String fileName = fileAndDecoyOnSecondRoot(context, dirName);
+
+        // what comes of this is of no matter here: it is enough that the tree of the root was reached through the link
+        try (SmbFile viaDfs = new SmbFile(dfsPath("interlink") + dirName + "/" + fileName, context)) {
+            viaDfs.exists();
+        }
+        assertEquals("real", read(context, server().url("dfs2", dirName + "/" + fileName)));
+        try (SmbFile direct = new SmbFile(server().url("dfs2", dirName + "/" + fileName), context)) {
+            direct.delete();
+        }
+        assertTrue(this.decoy.exists(), "the file at the top of the root must not be deleted in its place");
+    }
+
+    @Test
+    @DisplayName("a link of another root is followed from a link to that root")
+    void linkOfAnotherRootIsFollowed() throws Exception {
+        assertEquals("target file contents\n", read(server().context(), dfsPath("interlink") + "link/target.txt"));
+    }
+
+    @Test
+    @DisplayName("a link listed on a root reached through a link is followed")
+    void listedLinkOfAnotherRootIsFollowed() throws Exception {
+        final CIFSContext context = server().context();
+
+        try (SmbFile root = new SmbFile(dfsPath("interlink"), context)) {
+            final SmbFile link = Arrays.stream(root.listFiles()).filter(f -> "link/".equals(f.getName())).findFirst().orElseThrow();
+            try (SmbFile listed = link; SmbFile file = new SmbFile(listed, "target.txt"); InputStream in = file.getInputStream()) {
+                assertEquals("target file contents\n", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }
+    }
+
+    @Test
+    @RequiresDialect(DialectVersion.SMB202) // an SMB1 server does not report a link to the client
+    @DisplayName("a symbolic link behind a link is followed")
+    void symbolicLinkBehindALinkIsFollowed() throws Exception {
+        final Properties props = new Properties();
+        props.setProperty("jcifs.client.followSymlinks", "true");
+
+        assertEquals("target file contents\n", read(server().context(props), dfsPath("symlinks") + "link-to-file"));
+    }
+
+    /** Creates a file of the same name at the top of the second root and in a directory of it, returning the name. */
+    private String fileAndDecoyOnSecondRoot(final CIFSContext context, final String dirName) throws Exception {
+        final String fileName = "dfs-" + UUID.randomUUID() + ".txt";
+        this.workDir = new SmbFile(server().url("dfs2", dirName + "/"), context);
+        this.workDir.mkdir();
+        writeFile(this.workDir, fileName, "real");
+        this.decoy = new SmbFile(server().url("dfs2", fileName), context);
+        try (OutputStream out = this.decoy.getOutputStream()) {
+            out.write("decoy".getBytes(StandardCharsets.UTF_8));
+        }
+        return fileName;
     }
 
     /** Creates a file in a directory of the link's target share, and another of the same name at the top of it. */

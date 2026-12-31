@@ -750,6 +750,14 @@ class SmbResourceLocatorImpl implements SmbResourceLocatorInternal, Cloneable {
     }
 
     /**
+     * Takes the current path, rather than the one of the URL, as what the next referral consumes: for a referral
+     * found on a share that an earlier one led to.
+     */
+    void rebaseDfsPath() {
+        this.uncBeforeDfsReferal = null;
+    }
+
+    /**
      * @param dr
      * @param reqPath
      * @return UNC path the redirect leads to

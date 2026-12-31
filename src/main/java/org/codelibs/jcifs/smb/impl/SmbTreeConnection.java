@@ -281,7 +281,7 @@ class SmbTreeConnection {
         final String savedPath = rpath != null ? rpath.getPath() : null;
         final String savedFullPath = rpath != null ? rpath.getFullUNCPath() : null;
 
-        final String fullPath = "\\" + loc.getServer() + "\\" + loc.getShare() + loc.getUNCPath();
+        final String fullPath = "\\" + loc.getServerWithDfs() + "\\" + loc.getShare() + loc.getUNCPath();
         final int maxRetries = this.ctx.getConfig().getMaxRequestRetries();
         for (int retries = 1; retries <= maxRetries; retries++) {
 
@@ -381,8 +381,9 @@ class SmbTreeConnection {
     private <T extends CommonServerMessageBlockResponse> T send0(final SmbResourceLocatorImpl loc,
             final CommonServerMessageBlockRequest request, final T response, final Set<RequestParam> params)
             throws CIFSException, DfsReferral {
+        boolean retargeted = false;
         for (int limit = 10; limit > 0; limit--) {
-            if (request instanceof RequestWithPath) {
+            if (request instanceof RequestWithPath && !retargeted) {
                 ensureDFSResolved(loc, (RequestWithPath) request);
             }
             try (SmbTreeImpl t = getTree()) {
@@ -415,6 +416,7 @@ class SmbTreeConnection {
                 }
                 request.reset();
                 retarget(rpath, target);
+                retargeted = true;
             }
         }
 
@@ -827,6 +829,17 @@ class SmbTreeConnection {
                     if (rpath != null && request != null && loc.getDfsReferral() != null) {
                         request.setPath(loc.handleDFSReferral(loc.getDfsReferral(), rpath));
                     }
+                    if (!t.isDfs() || request != null && request.getPath() == null) {
+                        return loc;
+                    }
+                    // a link further down the path, which the server has referred us on from
+                    final DfsReferralData next =
+                            this.ctx.getDfs().resolve(this.ctx, loc.getServerWithDfs(), loc.getShare(), loc.getUNCPath());
+                    if (next != null) {
+                        // it consumes the path on this share, not the one of the URL
+                        loc.rebaseDfsPath();
+                        followReferral(loc, session, t, request, rpath, next);
+                    }
                     return loc;
                 }
                 // need to adjust request path
@@ -841,6 +854,7 @@ class SmbTreeConnection {
                     final String dunc = loc.handleDFSReferral(dr, rpath);
                     if (request != null) {
                         request.setPath(dunc);
+                        setReferredPath(loc, request, dunc);
                     }
                     return loc;
                 }
@@ -860,31 +874,7 @@ class SmbTreeConnection {
                     log.debug("Resolved " + rfullpath + " -> " + dr);
                 }
 
-                final String dunc = loc.handleDFSReferral(dr, rpath);
-                if (request != null) {
-                    request.setPath(dunc);
-                }
-
-                if (!SmbUpcase.equalNames(t.getShare(), dr.getShare())) {
-                    // this should only happen for standalone roots or if the DC/domain root lookup failed
-                    IOException last;
-                    final DfsReferralData start = dr;
-                    do {
-                        if (log.isDebugEnabled()) {
-                            log.debug("Need to switch tree for " + dr);
-                        }
-                        try (SmbTreeHandleImpl nt = connectHost(loc, session.getTargetHost(), dr)) {
-                            log.debug("Switched tree");
-                            return loc;
-                        } catch (final IOException e) {
-                            log.debug("Failed to connect tree", e);
-                            last = e;
-                        }
-                        dr = dr.next();
-                    } while (dr != start);
-                    throw new CIFSException("All referral tree connections failed", last);
-                }
-
+                followReferral(loc, session, t, request, rpath, dr);
                 return loc;
             } else {
                 // a request that names no path works on an open file or search, which has no referral of its own
@@ -902,15 +892,52 @@ class SmbTreeConnection {
         }
     }
 
+    /* Rewrites the location and the request for a referral, and switches to the tree it names. */
+    private void followReferral(final SmbResourceLocatorImpl loc, final SmbSessionImpl session, final SmbTreeImpl t,
+            final RequestWithPath request, final String rpath, final DfsReferralData referral) throws CIFSException {
+        final String dunc = loc.handleDFSReferral(referral, rpath);
+        if (request != null) {
+            request.setPath(dunc);
+            setReferredPath(loc, request, dunc);
+        }
+
+        if (SmbUpcase.equalNames(t.getShare(), referral.getShare())) {
+            return;
+        }
+        // this should only happen for standalone roots or if the DC/domain root lookup failed
+        IOException last;
+        DfsReferralData dr = referral;
+        do {
+            if (log.isDebugEnabled()) {
+                log.debug("Need to switch tree for " + dr);
+            }
+            try (SmbTreeHandleImpl nt = connectHost(loc, session.getTargetHost(), dr)) {
+                log.debug("Switched tree");
+                return;
+            } catch (final IOException e) {
+                log.debug("Failed to connect tree", e);
+                last = e;
+            }
+            dr = dr.next();
+        } while (dr != referral);
+        throw new CIFSException("All referral tree connections failed", last);
+    }
+
     /*
-     * Whether the location is on the server and share the tree was referred to, so that it needs no further referral.
-     * The files listed there carry the referral of their directory. A share that is in DFS itself may still refer
-     * them on.
+     * A share that is in DFS is sent the full path, which has to be the one on that share and not the one that led
+     * there: the server takes it relative to the share of the tree, so another file of the same name would answer.
+     */
+    private static void setReferredPath(final SmbResourceLocatorImpl loc, final RequestWithPath request, final String path) {
+        request.setFullUNCPath(request.getDomain(), request.getServer(), "\\" + loc.getServerWithDfs() + "\\" + loc.getShare() + path);
+    }
+
+    /*
+     * Whether the location is on the server and share the tree was referred to, so that the referrals recorded on the
+     * tree do not apply to it. The files listed there carry the referral of their directory.
      */
     private static boolean isOnReferredShare(final SmbResourceLocatorImpl loc, final SmbSessionImpl session, final SmbTreeImpl t) {
         final String server = loc.getServerWithDfs();
-        return !t.isDfs() && server != null && server.equalsIgnoreCase(session.getTargetHost())
-                && SmbUpcase.equalNames(t.getShare(), loc.getShare());
+        return server != null && server.equalsIgnoreCase(session.getTargetHost()) && SmbUpcase.equalNames(t.getShare(), loc.getShare());
     }
 
     /**

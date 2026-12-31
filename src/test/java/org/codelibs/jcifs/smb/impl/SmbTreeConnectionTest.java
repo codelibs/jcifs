@@ -29,6 +29,7 @@ import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.CIFSException;
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.Credentials;
+import org.codelibs.jcifs.smb.DfsReferralData;
 import org.codelibs.jcifs.smb.DfsResolver;
 import org.codelibs.jcifs.smb.RuntimeCIFSException;
 import org.codelibs.jcifs.smb.SmbResourceLocator;
@@ -286,6 +287,23 @@ class SmbTreeConnectionTest {
         final SmbTreeConnection c = referredConnection(loc, "share", "elsewhere");
 
         assertThrows(CIFSException.class, () -> c.ensureDFSResolved(loc, pathRequest()));
+    }
+
+    @Test
+    @DisplayName("send gives a share in DFS a path naming the server the location was referred to")
+    void send_namesTheReferredServerInTheFullPath() throws Exception {
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/file"));
+        final DfsReferralData referral = mock(DfsReferralData.class);
+        when(referral.getServer()).thenReturn("other");
+        when(referral.getShare()).thenReturn("share");
+        when(referral.getPath()).thenReturn("");
+        loc.handleDFSReferral(referral, null);
+        final SmbTreeConnection c = referredConnection(loc, "share", "other");
+        final SmbComNTCreateAndX request = pathRequest();
+
+        c.send(loc, request, null, EnumSet.noneOf(RequestParam.class));
+
+        verify(request).setFullUNCPath(null, null, "\\other\\share\\file");
     }
 
     /** A connection whose tree was reached through a DFS referral to the given share and server. */
