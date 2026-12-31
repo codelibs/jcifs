@@ -25,6 +25,7 @@ import java.util.List;
 import org.codelibs.jcifs.smb.CIFSException;
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.ResourceNameFilter;
+import org.codelibs.jcifs.smb.RuntimeCIFSException;
 import org.codelibs.jcifs.smb.SmbResource;
 import org.codelibs.jcifs.smb.SmbResourceLocator;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComFindClose2;
@@ -253,6 +254,67 @@ class DirFileEntryEnumIterator1Test {
 
         // Tree handle is released after close
         verify(tree, atLeastOnce()).release();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 0, NtStatus.NT_STATUS_NO_MORE_FILES })
+    @DisplayName("A reply from a new tree connection is a failure, not the rest or the end of the listing")
+    void replyFromANewTreeConnectionFails(final int status) throws Exception {
+        final long[] treeId = { 1 };
+        when(tree.getTreeId()).thenAnswer(i -> treeId[0]);
+        firstReplyHolds("a");
+        when(tree.send(any(Trans2FindNext2.class), any(Trans2FindFirst2Response.class))).thenAnswer((InvocationOnMock inv) -> {
+            treeId[0] = 2; // the request went out over a connection that had to be set up again
+            if (status != 0) {
+                throw new SmbException(status, (Throwable) null);
+            }
+            final Trans2FindFirst2Response resp = inv.getArgument(1);
+            setField(resp, Trans2FindFirst2Response.class, "isEndOfSearch", true); // ends the listing if accepted
+            setField(resp, org.codelibs.jcifs.smb.internal.smb1.trans.SmbComTransactionResponse.class, "results", new FileEntry[0]);
+            resp.received();
+            return resp;
+        });
+
+        assertThrows(RuntimeCIFSException.class, () -> drain(new DirFileEntryEnumIterator1(tree, parent, "*", null, 0)));
+
+        // the search ID means nothing on the new connection and may by now be another listing's
+        verify(tree, never()).send(isA(SmbComFindClose2.class), any());
+        verify(tree, times(1)).release();
+    }
+
+    @Test
+    @DisplayName("Nothing is sent for a search whose tree connection has been replaced")
+    void replacedTreeConnectionIsNotAskedForMore() throws Exception {
+        final long[] treeId = { 1 };
+        when(tree.getTreeId()).thenAnswer(i -> treeId[0]);
+        firstReplyHolds("a", "b");
+        // ends the listing if the request is sent after all
+        lenient().when(tree.send(any(Trans2FindNext2.class), any(Trans2FindFirst2Response.class)))
+                .thenThrow(new SmbException(NtStatus.NT_STATUS_NO_MORE_FILES, (Throwable) null));
+
+        final DirFileEntryEnumIterator1 it = new DirFileEntryEnumIterator1(tree, parent, "*", null, 0);
+        treeId[0] = 2;
+
+        assertThrows(RuntimeCIFSException.class, () -> drain(it));
+        verify(tree, never()).send(isA(Trans2FindNext2.class), any());
+        verify(tree, never()).send(isA(SmbComFindClose2.class), any());
+    }
+
+    private void firstReplyHolds(final String... names) throws CIFSException {
+        when(tree.send(any(Trans2FindFirst2.class), any(Trans2FindFirst2Response.class))).thenAnswer((InvocationOnMock inv) -> {
+            final Trans2FindFirst2Response resp = inv.getArgument(1);
+            setField(resp, org.codelibs.jcifs.smb.internal.smb1.trans.SmbComTransactionResponse.class, "results",
+                    java.util.Arrays.stream(names).map(FE::new).toArray(FE[]::new));
+            setField(resp, Trans2FindFirst2Response.class, "sid", 42);
+            resp.received();
+            return resp;
+        });
+    }
+
+    private static void drain(final DirFileEntryEnumIterator1 it) {
+        while (it.hasNext()) {
+            it.next();
+        }
     }
 
     @Test
