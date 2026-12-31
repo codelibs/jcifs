@@ -383,7 +383,8 @@ public class SmbComNegotiateResponse extends ServerMessageBlock implements SmbNe
         bufferIndex += 2;
         this.server.maxNumberVcs = SMBUtil.readInt2(buffer, bufferIndex);
         bufferIndex += 2;
-        this.server.maxBufferSize = SMBUtil.readInt4(buffer, bufferIndex);
+        // unsigned on the wire: 2 GiB or more must not turn into a negative limit
+        this.server.maxBufferSize = (int) Math.min(SMBUtil.readInt4(buffer, bufferIndex) & 0xFFFFFFFFL, Integer.MAX_VALUE);
         bufferIndex += 4;
         this.server.maxRawSize = SMBUtil.readInt4(buffer, bufferIndex);
         bufferIndex += 4;
