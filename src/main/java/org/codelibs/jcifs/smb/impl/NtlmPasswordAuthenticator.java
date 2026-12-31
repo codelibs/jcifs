@@ -445,6 +445,11 @@ public class NtlmPasswordAuthenticator implements Principal, CredentialsInternal
         return NtlmContext.NTLMSSP_OID.equals(mechanism);
     }
 
+    private String hashedUsername(final CIFSContext tc) {
+        final boolean keepFinalSigma = Boolean.FALSE.equals(tc.getConfig().getUppercaseFinalSigma());
+        return keepFinalSigma ? this.username : SmbUpcase.replaceFinalSigma(this.username);
+    }
+
     /**
      * Computes the 24 byte ANSI password hash given the 8 byte server challenge.
      *
@@ -467,7 +472,7 @@ public class NtlmPasswordAuthenticator implements Principal, CredentialsInternal
                 this.clientChallenge = new byte[8];
                 tc.getConfig().getRandom().nextBytes(this.clientChallenge);
             }
-            return NtlmUtil.getLMv2Response(this.domain, this.username, this.password, chlng, this.clientChallenge);
+            return NtlmUtil.getLMv2Response(this.domain, hashedUsername(tc), this.password, chlng, this.clientChallenge);
         default:
             return NtlmUtil.getPreNTLMResponse(tc, this.password, chlng);
         }
@@ -576,7 +581,7 @@ public class NtlmPasswordAuthenticator implements Principal, CredentialsInternal
                 }
 
                 MessageDigest hmac = Crypto.getHMACT64(ntHash);
-                hmac.update(Strings.getUNIBytes(SmbUpcase.toUpperCase(this.username)));
+                hmac.update(Strings.getUNIBytes(SmbUpcase.toUpperCase(hashedUsername(tc))));
                 hmac.update(Strings.getUNIBytes(SmbUpcase.toUpperCase(this.domain)));
                 byte[] ntlmv2Hash = hmac.digest();
                 hmac = Crypto.getHMACT64(ntlmv2Hash);

@@ -39,6 +39,7 @@ public class Type2Message extends NtlmMessage {
     private String target;
     private byte[] context;
     private byte[] targetInformation;
+    private int productBuild;
 
     private static final Map<String, byte[]> TARGET_INFO_CACHE = new HashMap<>();
 
@@ -379,6 +380,13 @@ public class Type2Message extends NtlmMessage {
                 + org.codelibs.jcifs.smb.util.Hexdump.toHexString(getFlags(), 8) + "]";
     }
 
+    /**
+     * @return whether the server announced a Windows build number; Samba announces build 0
+     */
+    boolean isFromWindows() {
+        return this.productBuild != 0;
+    }
+
     private void parse(final byte[] input) throws IOException {
         int pos = 0;
         for (int i = 0; i < 8; i++) {
@@ -398,6 +406,10 @@ public class Type2Message extends NtlmMessage {
 
         final byte[] targetName = readSecurityBuffer(input, pos);
         final int targetNameOff = readULong(input, pos + 4);
+        // the version sits at offset 48, ahead of the payload, when the server announces one
+        if ((flags & NTLMSSP_NEGOTIATE_VERSION) != 0 && targetNameOff >= 56 && input.length >= 56) {
+            this.productBuild = readUShort(input, 50);
+        }
         if (targetName.length != 0) {
             setTarget(new String(targetName, (flags & NTLMSSP_NEGOTIATE_UNICODE) != 0 ? UNI_ENCODING : getOEMEncoding()));
         }

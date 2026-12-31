@@ -46,8 +46,13 @@ class SmbUpcaseTest {
     }
 
     @Test
-    void finalSigmaIsUppercasedForSamba() {
-        assertEquals("\u03a3", SmbUpcase.toUpperCase("\u03c2"));
+    void finalSigmaIsKeptAsOnWindows() {
+        assertEquals("\u03c2", SmbUpcase.toUpperCase("\u03c2"));
+    }
+
+    @Test
+    void finalSigmaCanBeReplacedForSamba() {
+        assertEquals("u\u03a3\u03c3", SmbUpcase.replaceFinalSigma("u\u03c2\u03c3"));
     }
 
     @Test

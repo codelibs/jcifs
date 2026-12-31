@@ -257,10 +257,12 @@ public class Type3Message extends NtlmMessage {
             // if targetInfo has an MsvAvTimestamp
             // client should not send LmChallengeResponse
             final boolean haveTimestamp = AvPairs.contains(avPairs, AvPair.MsvAvTimestamp);
+            // only the hashed name is adjusted, the name is sent as given
+            final String hashedUser = user != null && uppercaseFinalSigma(tc, type2) ? SmbUpcase.replaceFinalSigma(user) : user;
             if (!haveTimestamp) {
                 final byte[] lmClientChallenge = new byte[8];
                 tc.getConfig().getRandom().nextBytes(lmClientChallenge);
-                setLMResponse(getLMv2Response(tc, type2, domain, user, passwordHash, lmClientChallenge));
+                setLMResponse(getLMv2Response(tc, type2, domain, hashedUser, passwordHash, lmClientChallenge));
             } else {
                 setLMResponse(new byte[24]);
             }
@@ -270,7 +272,7 @@ public class Type3Message extends NtlmMessage {
                 setFlag(NtlmFlags.NTLMSSP_NEGOTIATE_TARGET_INFO, true);
             }
 
-            final byte[] responseKeyNT = NtlmUtil.nTOWFv2(domain, user, passwordHash);
+            final byte[] responseKeyNT = NtlmUtil.nTOWFv2(domain, hashedUser, passwordHash);
             final byte[] ntlmClientChallenge = new byte[8];
             tc.getConfig().getRandom().nextBytes(ntlmClientChallenge);
 
@@ -715,6 +717,11 @@ public class Type3Message extends NtlmMessage {
             return null;
         }
         return NtlmUtil.getPreNTLMResponse(tc, password, type2.getChallenge());
+    }
+
+    static boolean uppercaseFinalSigma(final CIFSContext tc, final Type2Message type2) {
+        final Boolean configured = tc.getConfig().getUppercaseFinalSigma();
+        return configured != null ? configured : !type2.isFromWindows();
     }
 
     /**

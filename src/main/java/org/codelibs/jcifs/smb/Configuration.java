@@ -88,6 +88,23 @@ public interface Configuration {
     boolean isFollowSymlinks();
 
     /**
+     * Whether a Greek final sigma in a user name is uppercased before the name is hashed for NTLM.
+     *
+     * <p>
+     * Samba uppercases it, Windows does not. When unset, it is uppercased unless the server's NTLM challenge carries a
+     * Windows build number. Set it where that is the wrong guess, such as for a Samba server that forwards logons to
+     * Windows.
+     * </p>
+     *
+     * Property {@code jcifs.client.uppercaseFinalSigma} (boolean, unset by default)
+     *
+     * @return the configured choice, or {@code null} to decide by the server
+     */
+    default Boolean getUppercaseFinalSigma() {
+        return null;
+    }
+
+    /**
      * Enable hack to make kerberos auth work with DFS sending short names
      *
      * This works by appending the domain name to the netbios short name and will fail horribly if this mapping is not

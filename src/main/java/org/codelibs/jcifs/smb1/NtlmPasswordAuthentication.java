@@ -172,7 +172,7 @@ public final class NtlmPasswordAuthentication implements Principal, Serializable
             final MD4 md4 = new MD4();
             md4.update(password.getBytes(SmbConstants.UNI_ENCODING));
             HMACT64 hmac = new HMACT64(md4.digest());
-            hmac.update(SmbUpcase.toUpperCase(user).getBytes(SmbConstants.UNI_ENCODING));
+            hmac.update(SmbUpcase.toUpperCase(SmbUpcase.replaceFinalSigma(user)).getBytes(SmbConstants.UNI_ENCODING));
             hmac.update(SmbUpcase.toUpperCase(domain).getBytes(SmbConstants.UNI_ENCODING));
             hmac = new HMACT64(hmac.digest());
             hmac.update(challenge);
@@ -252,7 +252,7 @@ public final class NtlmPasswordAuthentication implements Principal, Serializable
             final MD4 md4 = new MD4();
             md4.update(password.getBytes(SmbConstants.UNI_ENCODING));
             final HMACT64 hmac = new HMACT64(md4.digest());
-            hmac.update(SmbUpcase.toUpperCase(username).getBytes(SmbConstants.UNI_ENCODING));
+            hmac.update(SmbUpcase.toUpperCase(SmbUpcase.replaceFinalSigma(username)).getBytes(SmbConstants.UNI_ENCODING));
             hmac.update(domain.getBytes(SmbConstants.UNI_ENCODING));
             return hmac.digest();
         } catch (final UnsupportedEncodingException uee) {
@@ -640,7 +640,7 @@ public final class NtlmPasswordAuthentication implements Principal, Serializable
                 }
 
                 HMACT64 hmac = new HMACT64(md4.digest());
-                hmac.update(SmbUpcase.toUpperCase(username).getBytes(SmbConstants.UNI_ENCODING));
+                hmac.update(SmbUpcase.toUpperCase(SmbUpcase.replaceFinalSigma(username)).getBytes(SmbConstants.UNI_ENCODING));
                 hmac.update(SmbUpcase.toUpperCase(domain).getBytes(SmbConstants.UNI_ENCODING));
                 final byte[] ntlmv2Hash = hmac.digest();
                 hmac = new HMACT64(ntlmv2Hash);

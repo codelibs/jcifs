@@ -161,6 +161,11 @@ public class DelegatingConfiguration implements Configuration {
         return this.delegate.isFollowSymlinks();
     }
 
+    @Override
+    public Boolean getUppercaseFinalSigma() {
+        return this.delegate.getUppercaseFinalSigma();
+    }
+
     /**
      * {@inheritDoc}
      *

@@ -20,7 +20,10 @@ package org.codelibs.jcifs.smb.it;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.util.Properties;
+
 import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.impl.SmbAuthException;
 import org.codelibs.jcifs.smb.impl.SmbException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.it.env.RequiresBackend;
@@ -45,18 +48,38 @@ class NameUppercasingIT extends AbstractSmbIT {
         assertDoesNotThrow(() -> list(server().context("u\u00df\u0131\u00b5", server().password()), "users"));
     }
 
-    // Windows leaves the final sigma alone and Samba does not; the client follows Samba for this one character
+    // Windows leaves the final sigma alone and Samba does not; the client tells them apart by their NTLM challenge
     @Test
-    @RequiresBackend(SmbBackend.SAMBA)
-    @DisplayName("a user name with a Greek final sigma logs on to Samba")
-    void finalSigmaLogsOnToSamba() {
+    @DisplayName("a user name with a Greek final sigma logs on")
+    void finalSigmaLogsOn() {
         assertDoesNotThrow(() -> list(server().context("u\u03c2", server().password()), "users"));
     }
 
     @Test
-    @DisplayName("a share name with a sharp s connects")
+    @RequiresBackend(SmbBackend.SAMBA)
+    @DisplayName("Samba refuses the logon when the final sigma is set to be kept")
+    void keptFinalSigmaIsRefusedBySamba() {
+        assertThrows(SmbAuthException.class, () -> logOnWithFinalSigma(false));
+    }
+
+    @Test
+    @RequiresBackend(SmbBackend.WINDOWS)
+    @DisplayName("Windows refuses the logon when the final sigma is set to be uppercased")
+    void uppercasedFinalSigmaIsRefusedByWindows() {
+        assertThrows(SmbAuthException.class, () -> logOnWithFinalSigma(true));
+    }
+
+    private void logOnWithFinalSigma(final boolean uppercase) throws Exception {
+        final Properties overrides = new Properties();
+        overrides.setProperty("jcifs.client.uppercaseFinalSigma", Boolean.toString(uppercase));
+        list(server().context("u\u03c2", server().password(), overrides), "users");
+    }
+
+    @Test
+    @DisplayName("share names with a sharp s and a final sigma connect")
     void shareNameConnects() {
         assertDoesNotThrow(() -> list(server().context(), "stra\u00dfe"));
+        assertDoesNotThrow(() -> list(server().context(), "\u03bf\u03b4\u03bf\u03c2"));
     }
 
     @Test

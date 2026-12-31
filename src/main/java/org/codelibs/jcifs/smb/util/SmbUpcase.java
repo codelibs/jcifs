@@ -24,8 +24,7 @@ package org.codelibs.jcifs.smb.util;
  * The server maps one UTF-16 code unit to one code unit, through its own table. {@link String#toUpperCase()} turns "&szlig;"
  * into "SS", and {@link Character#toUpperCase(char)} still changes characters the server leaves alone, such as the Turkish
  * dotless i or the micro sign; the server then rejects the logon. The table is what RtlUpcaseUnicodeChar returns on Windows
- * Server 2025, with one exception: the Greek final sigma (U+03C2), which Windows leaves alone and Samba uppercases, is
- * uppercased here, so logons to Samba keep working.
+ * Server 2025. Samba differs from it in the Greek final sigma, see {@link #replaceFinalSigma(String)}.
  * </p>
  */
 public final class SmbUpcase {
@@ -73,8 +72,6 @@ public final class SmbUpcase {
         for (int c = 0; c < TABLE.length; c++) {
             TABLE[c] = (char) c;
         }
-        // Samba only, see above
-        TABLE['\u03c2'] = '\u03a3';
         for (final int[] run : RUNS) {
             for (int c = run[0]; c <= run[1]; c += run[2]) {
                 TABLE[c] = (char) (c + run[3]);
@@ -115,5 +112,16 @@ public final class SmbUpcase {
      */
     public static boolean equalNames(final String a, final String b) {
         return a != null && b != null && toUpperCase(a).equals(toUpperCase(b));
+    }
+
+    /**
+     * Turns every Greek final sigma (U+03C2) into the capital sigma. Samba uppercases it that way while Windows leaves it
+     * alone, so a user name has to be passed through this before it is hashed for a Samba server.
+     *
+     * @param name a name
+     * @return the name with the capital sigma in place of the final one
+     */
+    public static String replaceFinalSigma(final String name) {
+        return name.replace('\u03c2', '\u03a3');
     }
 }

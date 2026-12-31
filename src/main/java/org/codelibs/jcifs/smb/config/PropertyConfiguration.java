@@ -170,6 +170,10 @@ public final class PropertyConfiguration extends BaseConfiguration implements Co
 
         this.dfsDisabled = Config.getBoolean(p, "jcifs.client.dfs.disabled", false);
         this.followSymlinks = Config.getBoolean(p, "jcifs.client.followSymlinks", false);
+        final String finalSigma = p.getProperty("jcifs.client.uppercaseFinalSigma");
+        if (finalSigma != null) {
+            this.uppercaseFinalSigma = Boolean.valueOf(finalSigma);
+        }
         this.dfsTTL = Config.getLong(p, "jcifs.client.dfs.ttl", 300);
         this.dfsStrictView = Config.getBoolean(p, "jcifs.client.dfs.strictView", false);
         this.dfsConvertToFqdn = Config.getBoolean(p, "jcifs.client.dfs.convertToFQDN", false);
