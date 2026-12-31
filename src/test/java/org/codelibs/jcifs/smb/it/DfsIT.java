@@ -16,6 +16,7 @@
 package org.codelibs.jcifs.smb.it;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -24,6 +25,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Properties;
 import java.util.UUID;
 
 import org.codelibs.jcifs.smb.CIFSContext;
@@ -75,6 +77,24 @@ class DfsIT extends AbstractSmbIT {
         try (SmbFile file = new SmbFile(fileUrl, context); InputStream in = file.getInputStream()) {
             assertArrayEquals("target file contents\n".getBytes(StandardCharsets.UTF_8), in.readAllBytes(),
                     fileUrl + " should hold the target share's fixture file");
+        }
+    }
+
+    @Test
+    @DisplayName("a directory behind a link is listed in full over several pages")
+    void linkedDirectoryIsListedInFull() throws Exception {
+        final Properties props = new Properties();
+        props.setProperty("jcifs.client.listSize", "2048");
+        final CIFSContext context = server().context(props);
+        final String dirName = "dfs-list-" + UUID.randomUUID();
+        this.workDir = new SmbFile(server().url(server().share(), dirName + "/"), context);
+        this.workDir.mkdir();
+        for (int i = 0; i < 40; i++) {
+            writeFile(this.workDir, "entry-" + i + ".txt", "");
+        }
+
+        try (SmbFile viaDfs = new SmbFile(dfsPath("link") + dirName + "/", context)) {
+            assertEquals(40, viaDfs.listFiles().length);
         }
     }
 

@@ -87,6 +87,7 @@ class DirFileEntryEnumIterator1Test {
         // Use lenient() to avoid strict stubbing issues with Mockito
         lenient().when(tree.acquire()).thenReturn(tree);
         lenient().when(tree.getConfig()).thenReturn(config);
+        lenient().when(tree.isConnected()).thenReturn(true);
         lenient().when(config.getListCount()).thenReturn(10);
         lenient().when(config.getListSize()).thenReturn(4096);
 
@@ -298,6 +299,20 @@ class DirFileEntryEnumIterator1Test {
         assertThrows(RuntimeCIFSException.class, () -> drain(it));
         verify(tree, never()).send(isA(Trans2FindNext2.class), any());
         verify(tree, never()).send(isA(SmbComFindClose2.class), any());
+    }
+
+    @Test
+    @DisplayName("Nothing is sent for a search whose connection dropped and is not yet set up again")
+    void droppedConnectionIsNotAskedForAnything() throws Exception {
+        firstReplyHolds("a", "b");
+        final DirFileEntryEnumIterator1 it = new DirFileEntryEnumIterator1(tree, parent, "*", null, 0);
+        when(tree.isConnected()).thenReturn(false);
+
+        it.close();
+
+        // sending would set the connection up again, and there the search ID may be another listing's
+        verify(tree, never()).send(isA(SmbComFindClose2.class), any());
+        verify(tree, times(1)).release();
     }
 
     private void firstReplyHolds(final String... names) throws CIFSException {
