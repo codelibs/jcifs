@@ -72,7 +72,7 @@ class DirectoryListingIT extends AbstractSmbIT {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "200", SMALL_PAGE_SIZE, "65636", "1048576" })
+    @ValueSource(strings = { "256", SMALL_PAGE_SIZE, "65636", "1048576" })
     @DisplayName("a listing returns every entry whatever the list size")
     void listingReturnsEveryEntry(final String listSize) throws Exception {
         try (SmbFile dir = directory(context(listSize))) {
