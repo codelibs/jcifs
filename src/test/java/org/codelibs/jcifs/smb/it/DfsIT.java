@@ -54,9 +54,12 @@ class DfsIT extends AbstractSmbIT {
 
     private SmbFile workDir;
 
+    private SmbFile decoy;
+
     @AfterEach
     void removeFixtureFile() {
         deleteQuietly(this.workDir);
+        deleteQuietly(this.decoy);
     }
 
     private String dfsPath(final String link) {
@@ -121,6 +124,63 @@ class DfsIT extends AbstractSmbIT {
                 seen++;
             }
             assertEquals(40, seen);
+        }
+    }
+
+    // A path already on the target share must not be cut down as if it still began with a link. The directory names are
+    // as long as the link's, so that cutting one off would leave the path of the decoy at the top of the share.
+
+    @Test
+    @DisplayName("a file read through a link is still the one read directly afterwards")
+    void directPathIsNotShortenedAfterReadingThroughALink() throws Exception {
+        final CIFSContext context = server().context();
+        final String dirName = UUID.randomUUID().toString().substring(0, "link".length());
+        final String fileName = fileAndDecoy(context, dirName);
+
+        assertEquals("real", read(context, dfsPath("link") + dirName + "/" + fileName));
+        for (int i = 0; i < 2; i++) {
+            assertEquals("real", read(context, server().url(server().share(), dirName + "/" + fileName)));
+        }
+    }
+
+    @Test
+    @DisplayName("a listed file is not taken for another after it was opened through a second link")
+    void listedFileIsNotShortenedAfterOpeningItThroughASecondLink() throws Exception {
+        final CIFSContext context = server().context();
+        final String dirName = UUID.randomUUID().toString().substring(0, "multi".length());
+        final String fileName = fileAndDecoy(context, dirName);
+
+        try (SmbFile viaDfs = new SmbFile(dfsPath("link") + dirName + "/", context)) {
+            final SmbFile listed = viaDfs.listFiles()[0];
+            assertEquals("real", read(context, dfsPath("multi") + dirName + "/" + fileName));
+            try (InputStream in = listed.getInputStream()) {
+                assertEquals("real", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            }
+            listed.delete();
+        }
+
+        try (SmbFile direct = new SmbFile(this.workDir, fileName)) {
+            assertFalse(direct.exists(), "the listed file should be gone");
+        }
+        assertTrue(this.decoy.exists(), "the file at the top of the share must not be deleted in its place");
+    }
+
+    /** Creates a file in a directory of the link's target share, and another of the same name at the top of it. */
+    private String fileAndDecoy(final CIFSContext context, final String dirName) throws Exception {
+        final String fileName = "dfs-" + UUID.randomUUID() + ".txt";
+        this.workDir = new SmbFile(server().url(server().share(), dirName + "/"), context);
+        this.workDir.mkdir();
+        writeFile(this.workDir, fileName, "real");
+        this.decoy = new SmbFile(server().url(server().share(), fileName), context);
+        try (OutputStream out = this.decoy.getOutputStream()) {
+            out.write("decoy".getBytes(StandardCharsets.UTF_8));
+        }
+        return fileName;
+    }
+
+    private static String read(final CIFSContext context, final String url) throws Exception {
+        try (SmbFile file = new SmbFile(url, context); InputStream in = file.getInputStream()) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 
