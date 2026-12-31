@@ -25,7 +25,7 @@ import org.codelibs.jcifs.smb1.util.Hexdump;
 abstract class SmbComTransaction extends ServerMessageBlock implements Enumeration {
 
     private static final int DEFAULT_MAX_DATA_COUNT =
-            Config.getInt("jcifs.client.transaction_buf_size", SmbComTransaction.TRANSACTION_BUF_SIZE) - 512;
+            defaultMaxDataCount(Config.getInt("jcifs.client.transaction_buf_size", SmbComTransaction.TRANSACTION_BUF_SIZE));
 
     // relative to headerStart
     private static final int PRIMARY_SETUP_OFFSET = 61;
@@ -84,6 +84,11 @@ abstract class SmbComTransaction extends ServerMessageBlock implements Enumerati
     int maxBufferSize; // set in SmbTransport.sendTransaction() before nextElement called
 
     byte[] txn_buf;
+
+    // The count goes on the wire in 16 bits, so a larger configured buffer must not wrap around
+    static int defaultMaxDataCount(final int transactionBufferSize) {
+        return Math.min(transactionBufferSize - 512, 0xFFFF);
+    }
 
     SmbComTransaction() {
         maxParameterCount = 1024;

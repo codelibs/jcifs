@@ -159,7 +159,8 @@ public abstract class SmbComTransaction extends ServerMessageBlock implements En
     protected SmbComTransaction(final Configuration config, final byte command, final byte subCommand) {
         super(config, command);
         this.subCommand = subCommand;
-        this.maxDataCount = config.getTransactionBufferSize() - 512;
+        // The count goes on the wire in 16 bits, so a larger configured buffer must not wrap around
+        this.maxDataCount = Math.min(config.getTransactionBufferSize() - 512, 0xFFFF);
         this.maxParameterCount = 1024;
         this.primarySetupOffset = PRIMARY_SETUP_OFFSET;
         this.secondaryParameterOffset = SECONDARY_PARAMETER_OFFSET;

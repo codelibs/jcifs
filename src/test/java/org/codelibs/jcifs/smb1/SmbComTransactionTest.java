@@ -99,6 +99,14 @@ class SmbComTransactionTest {
     }
 
     @Test
+    @DisplayName("The default max data count fits in its 16-bit field")
+    void testDefaultMaxDataCountFitsIn16Bits() {
+        assertEquals(65023, SmbComTransaction.defaultMaxDataCount(65535));
+        // 65536 once 512 is taken off, whose low 16 bits are all zero
+        assertEquals(0xFFFF, SmbComTransaction.defaultMaxDataCount(66048));
+    }
+
+    @Test
     @DisplayName("Test hasMoreElements() initially returns true")
     void testHasMoreElements() {
         assertTrue(transaction.hasMoreElements(), "Initially, hasMoreElements should be true");
