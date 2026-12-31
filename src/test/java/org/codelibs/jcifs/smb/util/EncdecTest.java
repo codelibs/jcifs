@@ -1,5 +1,7 @@
 package org.codelibs.jcifs.smb.util;
 
+import java.io.DataOutputStream;
+import java.io.ByteArrayOutputStream;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -167,5 +169,17 @@ class EncdecTest extends BaseTest {
 
         // Then
         assertArrayEquals(uuid, buffer);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "caf\u00e9", "abc\u65e5", "\ud83d\ude00", "a\u0000b" })
+    @DisplayName("dec_utf8 reads back whatever DataOutput wrote")
+    void decodesModifiedUtf8(final String text) throws Exception {
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        new DataOutputStream(out).writeUTF(text);
+        final byte[] written = out.toByteArray();
+
+        // the string follows its two length bytes
+        assertEquals(text, Encdec.dec_utf8(written, 2, written.length));
     }
 }

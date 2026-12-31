@@ -1,5 +1,7 @@
 package org.codelibs.jcifs.smb.impl;
 
+import java.io.ByteArrayOutputStream;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -649,5 +651,20 @@ public class SmbRandomAccessFileTest {
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
+    }
+
+    @Test
+    @DisplayName("writeUTF(): an embedded NUL takes two bytes, as DataOutput encodes it")
+    void writeUtfCountsAnEmbeddedNulAsTwoBytes() throws Exception {
+        final SmbRandomAccessFile raf = spy(newInstance("rw", false, true, false));
+        final ByteArrayOutputStream written = new ByteArrayOutputStream();
+        doAnswer(invocation -> {
+            written.write(invocation.<byte[]> getArgument(0), invocation.getArgument(1), invocation.getArgument(2));
+            return null;
+        }).when(raf).write(any(byte[].class), anyInt(), anyInt());
+
+        raf.writeUTF("a\u0000b");
+
+        assertArrayEquals(new byte[] { 0, 4, 'a', (byte) 0xC0, (byte) 0x80, 'b' }, written.toByteArray());
     }
 }
