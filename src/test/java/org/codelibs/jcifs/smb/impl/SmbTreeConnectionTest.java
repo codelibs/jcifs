@@ -390,6 +390,32 @@ class SmbTreeConnectionTest {
         assertEquals(List.of("\\link\\file \\server\\share\\link\\file", "\\file \\other\\target\\file"), sent);
     }
 
+    @Test
+    @DisplayName("connect leaves an unreferred tree when a referral has moved the location to another server")
+    void connect_locationMovedToTheSameShareNameOfAnotherServer_opensThatServer() throws Exception {
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/link/file"));
+        loc.handleDFSReferral(linkReferral("other", "share"), null);
+        final SmbTreeConnection c = newConn();
+        final SmbTreeImpl tree = mock(SmbTreeImpl.class);
+        when(tree.acquire()).thenReturn(tree);
+        when(tree.acquire(false)).thenReturn(tree);
+        when(tree.isConnected()).thenReturn(true);
+        when(tree.getShare()).thenReturn("share");
+        final SmbSessionImpl session = mock(SmbSessionImpl.class);
+        final SmbTransportImpl transport = mock(SmbTransportImpl.class);
+        when(transport.getRemoteHostName()).thenReturn("server");
+        when(session.getTargetHost()).thenReturn("server");
+        when(session.getTransport()).thenReturn(transport);
+        when(tree.getSession()).thenReturn(session);
+        setTree(c, tree);
+        final SmbTransportPool pool = mock(SmbTransportPool.class);
+        when(ctx.getTransportPool()).thenReturn(pool);
+        when(pool.getSmbTransport(eq(ctx), eq("other"), anyInt(), anyBoolean(), anyBoolean())).thenThrow(new SmbException("unreachable"));
+
+        final SmbException e = assertThrows(SmbException.class, () -> c.connect(loc));
+        assertEquals("unreachable", e.getMessage());
+    }
+
     /** A connection to the share "share" of "server", which is in DFS itself. */
     private SmbTreeConnection namespaceConnection(final SmbResourceLocatorImpl loc) throws Exception {
         final SmbTreeConnection c = spy(newConn());

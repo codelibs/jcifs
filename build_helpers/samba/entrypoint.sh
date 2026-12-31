@@ -115,6 +115,9 @@ ln -sfn "msdfs:${DFS_TARGET_HOST}\\missing"                            /srv/dfs/
 # Links to another namespace root, which has a link of its own, and to the share
 # whose symbolic links the client resolves.
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs2"                               /srv/dfs/interlink
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs"                                /srv/dfs/samename
+# The address DfsReconnectIT's relay listens on, which it also reaches the namespace by.
+ln -sfn "msdfs:127.0.0.1\\share"                                        /srv/dfs2/back
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\share"                              /srv/dfs2/link
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\symlinks"                           /srv/dfs/symlinks
 

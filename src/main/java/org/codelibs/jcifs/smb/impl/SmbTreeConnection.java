@@ -21,7 +21,6 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Locale;
-import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
@@ -72,6 +71,9 @@ class SmbTreeConnection {
 
     private static final Random RAND = new Random();
 
+    // set once this connection has a tree of its own choosing: the delegate's may be of another share
+    private boolean switched;
+
     protected SmbTreeConnection(final CIFSContext ctx) {
         this.ctx = ctx;
         this.delegate = null;
@@ -108,7 +110,7 @@ class SmbTreeConnection {
         if (t != null) {
             return t.acquire(false);
         }
-        if (this.delegate != null) {
+        if (this.delegate != null && !this.switched) {
             this.tree = this.delegate.getTree();
             return this.tree;
         }
@@ -123,7 +125,7 @@ class SmbTreeConnection {
         if (t != null) {
             return t;
         }
-        if (this.delegate != null) {
+        if (this.delegate != null && !this.switched) {
             return this.delegate.getTreeInternal();
         }
         return null;
@@ -148,6 +150,7 @@ class SmbTreeConnection {
             }
 
             this.tree = t;
+            this.switched = true;
             if ((old != null) && wasAcquired) {
                 // release
                 old.release(true);
@@ -281,8 +284,7 @@ class SmbTreeConnection {
         String savedPath = rpath != null ? rpath.getPath() : null;
         final String savedFullPath = rpath != null ? rpath.getFullUNCPath() : null;
 
-        String uncPath = loc.getUNCPath();
-        String fullPath = "\\" + loc.getServerWithDfs() + "\\" + loc.getShare() + uncPath;
+        String fullPath = "\\" + loc.getServerWithDfs() + "\\" + loc.getShare() + loc.getUNCPath();
         final int maxRetries = this.ctx.getConfig().getMaxRequestRetries();
         for (int retries = 1; retries <= maxRetries; retries++) {
 
@@ -342,11 +344,11 @@ class SmbTreeConnection {
                 // resolveDfs() and tree.send() modify the request packet.
                 // I want to restore it before retrying. request.reset()
                 // restores almost everything that was modified, except the path.
-                if (!Objects.equals(uncPath, loc.getUNCPath())) {
+                final String currentPath = "\\" + loc.getServerWithDfs() + "\\" + loc.getShare() + loc.getUNCPath();
+                if (!currentPath.equals(fullPath)) {
                     // a referral has moved the location: the path from before it names another file on that share
-                    uncPath = loc.getUNCPath();
+                    fullPath = currentPath;
                     savedPath = rpath.getPath();
-                    fullPath = "\\" + loc.getServerWithDfs() + "\\" + loc.getShare() + uncPath;
                 }
                 rpath.setPath(savedPath);
                 rpath.setFullUNCPath(rpath.getDomain(), rpath.getServer(), savedFullPath);
@@ -584,7 +586,7 @@ class SmbTreeConnection {
                 }
             }
 
-            if (isConnected()) {
+            if (isConnected() && !isElsewhere(loc)) {
                 log.trace("Already connected");
                 return new SmbTreeHandleImpl(loc, this);
             }
@@ -634,7 +636,10 @@ class SmbTreeConnection {
                 if (SmbUpcase.equalNames(loc.getShare(), t.getShare())) {
                     try (SmbSessionImpl session = t.getSession()) {
                         targetDomain = session.getTargetDomain();
-                        if (!session.isFailed() && (referral == null || referral.getServer().equalsIgnoreCase(session.getTargetHost()))) {
+                        // a referred tree may be on a further target of the link than the one the location names
+                        final String server = referral != null ? referral.getServer() : host;
+                        if (!session.isFailed() && (referral == null && t.isInDomainDfs()
+                                || server != null && server.equalsIgnoreCase(session.getTargetHost()))) {
                             try (SmbTransportImpl trans = session.getTransport();
                                     SmbTreeImpl ct = connectTree(loc, host, t.getShare(), trans, t, null)) {
                                 switchTree(ct);
@@ -875,8 +880,14 @@ class SmbTreeConnection {
             }
 
             // for standalone DFS we could be checking for a referral here, too
-            DfsReferralData dr = this.ctx.getDfs().resolve(this.ctx, loc.getServer(), loc.getShare(), loc.getUNCPath());
+            // on a referred share that is not domain DFS, the link is one of that share and of its server
+            final boolean moved = !t.isInDomainDfs() && loc.getDfsReferral() != null;
+            DfsReferralData dr =
+                    this.ctx.getDfs().resolve(this.ctx, moved ? loc.getServerWithDfs() : loc.getServer(), loc.getShare(), loc.getUNCPath());
             if (dr != null) {
+                if (moved) {
+                    loc.rebaseDfsPath();
+                }
                 if (log.isDebugEnabled()) {
                     log.debug("Resolved " + rfullpath + " -> " + dr);
                 }
@@ -944,6 +955,20 @@ class SmbTreeConnection {
      */
     private static boolean isOnReferredShare(final SmbResourceLocatorImpl loc, final SmbSessionImpl session, final SmbTreeImpl t) {
         return isTreeOf(session, t, loc.getServerWithDfs(), loc.getShare());
+    }
+
+    /*
+     * Whether a referral has moved the location off the share of a tree that was not itself referred, as when the
+     * connection it was referred to could not be made.
+     */
+    private boolean isElsewhere(final SmbResourceLocatorImpl loc) {
+        final SmbTreeImpl t = getTreeInternal();
+        if (loc.getDfsReferral() == null || t == null || t.isInDomainDfs()) {
+            return false;
+        }
+        try (SmbSessionImpl session = t.getSession()) {
+            return !isTreeOf(session, t, loc.getServerWithDfs(), loc.getShare());
+        }
     }
 
     private static boolean isTreeOf(final SmbSessionImpl session, final SmbTreeImpl t, final String server, final String share) {
