@@ -275,7 +275,7 @@ public abstract class Transport implements Runnable, AutoCloseable {
                     final Long peekKey = peekKey();
                     if (peekKey == firstKey) {
                         doRecv(response);
-                        response.received();
+                        responseReceived(response);
                         return response;
                     }
                     doSkip(peekKey);
@@ -293,12 +293,13 @@ public abstract class Transport implements Runnable, AutoCloseable {
             }
             throw ioe;
         } catch (final InterruptedException ie) {
+            // Other callers may still be using the same connection.
             throw new TransportException(ie);
         } finally {
             Response curResp = response;
             Request curReq = request;
             while (curResp != null) {
-                this.response_map.remove(curResp.getMid());
+                unregisterResponse(curReq, curResp);
                 final Request next = curReq.getNext();
                 if (next == null) {
                     break;
@@ -307,6 +308,16 @@ public abstract class Transport implements Runnable, AutoCloseable {
                 curResp = next.getResponse();
             }
         }
+    }
+
+    /** Stops routing replies to a caller that has finished waiting. */
+    protected void unregisterResponse(final Request request, final Response response) {
+        this.response_map.remove(response.getMid());
+    }
+
+    /** Signals completion on the receiver thread, even if the caller has stopped waiting. */
+    protected void responseReceived(final Response response) {
+        response.received();
     }
 
     /**
@@ -420,7 +431,7 @@ public abstract class Transport implements Runnable, AutoCloseable {
                         log.debug("Wait returned state is " + this.state);
                     }
                     if (isDisconnected()) {
-                        throw new InterruptedException("Transport was disconnected while waiting for a response");
+                        throw new TransportException("Transport was disconnected while waiting for a response");
                     }
                     continue;
                 }
@@ -500,7 +511,7 @@ public abstract class Transport implements Runnable, AutoCloseable {
                         doSkip(key);
                     } else {
                         doRecv(response);
-                        response.received();
+                        responseReceived(response);
                     }
                 }
             } catch (final Exception ex) {

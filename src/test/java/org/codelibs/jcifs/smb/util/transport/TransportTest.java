@@ -5,16 +5,23 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Collections;
 
+import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.RuntimeCIFSException;
+import org.codelibs.jcifs.smb.impl.RequestParam;
+import org.codelibs.jcifs.smb.internal.smb2.Smb2EchoResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Optimized test for Transport class focusing on core functionality
@@ -286,6 +293,35 @@ class TransportTest {
             assertEquals(0, transport.getResponseMapSize());
             // Response map is accessible through protected field for testing
             // but we avoid complex interactions here for performance
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void interruptLeavesSharedTransportUsable(final boolean noTimeout) throws IOException {
+        final TestableTransport connection = new TestableTransport() {
+            @Override
+            protected void doSend(final Request request) {
+                if (this.response_map.containsKey(1L)) {
+                    Thread.currentThread().interrupt();
+                } else {
+                    this.response_map.get(2L).received();
+                }
+            }
+        };
+        connection.setState(3);
+        final Request request = mock(Request.class);
+        final Response response = new Smb2EchoResponse(mock(Configuration.class));
+        try {
+            final TransportException error = assertThrows(TransportException.class, () -> connection.sendrecv(request, response,
+                    noTimeout ? Collections.singleton(RequestParam.NO_TIMEOUT) : Collections.emptySet()));
+            assertTrue(error.getCause() instanceof InterruptedException);
+            assertFalse(Thread.currentThread().isInterrupted());
+            assertFalse(connection.isDisconnected());
+            assertEquals(0, connection.getResponseMapSize());
+            assertTrue(connection.sendrecv(request, response, Collections.emptySet()).isReceived());
+        } finally {
+            Thread.interrupted();
         }
     }
 }
