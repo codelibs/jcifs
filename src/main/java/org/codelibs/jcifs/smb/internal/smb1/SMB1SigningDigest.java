@@ -256,7 +256,7 @@ public class SMB1SigningDigest implements SMBSigningDigest {
         SMBUtil.writeInt4(msg.getSignSeq(), sequence, 0);
         update(sequence, 0, sequence.length);
         index += 8;
-        update(data, index, msg.getLength() - SmbConstants.SIGNATURE_OFFSET - 8);
+        update(data, index, l - SmbConstants.SIGNATURE_OFFSET - 8);
         final byte[] signature = digest();
         for (int i = 0; i < 8; i++) {
             if (signature[i] != data[offset + SmbConstants.SIGNATURE_OFFSET + i]) {

@@ -262,6 +262,7 @@ public abstract class ServerMessageBlock implements CommonServerMessageBlockRequ
     /** Set once the caller has stopped waiting, from when the arrays it handed in are its own again. */
     private volatile boolean abandoned;
     private int signSeq;
+    private int receivedLength;
     private boolean verifyFailed;
     /**
      * Path associated with this SMB message.
@@ -1214,6 +1215,26 @@ public abstract class ServerMessageBlock implements CommonServerMessageBlockRequ
         return this.length;
     }
 
+    /**
+     * Sets how long the received message is, all of which its signature covers. That can be more than is parsed from
+     * it, as where a server declares fewer parameter words than it sends.
+     *
+     * @param receivedLength the length of the message as received, without the transport header
+     */
+    public void setReceivedLength(final int receivedLength) {
+        this.receivedLength = receivedLength;
+    }
+
+    /**
+     * Returns the length the signature of this message is to be checked over.
+     *
+     * @param parsedLength the length parsed from the message
+     * @return the received length, or the parsed one where the received length is not known
+     */
+    final int getSignedLength(final int parsedLength) {
+        return this.receivedLength > 0 ? this.receivedLength : parsedLength;
+    }
+
     @Override
     public int decode(final byte[] buffer, int bufferIndex) throws SMBProtocolDecodingException {
         final int start = this.headerStart = bufferIndex;
@@ -1253,7 +1274,7 @@ public abstract class ServerMessageBlock implements CommonServerMessageBlockRequ
             setRawPayload(payload);
         }
 
-        if (!verifySignature(buffer, 4, len)) {
+        if (!verifySignature(buffer, 4, getSignedLength(len))) {
             throw new SMBProtocolDecodingException("Signature verification failed for " + this.getClass().getName());
         }
 

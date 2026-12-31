@@ -2,6 +2,7 @@ package org.codelibs.jcifs.smb.impl;
 
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.codelibs.jcifs.smb.internal.smb1.com.SmbComNTCreateAndXResponse;
 import org.codelibs.jcifs.smb.util.transport.TransportException;
 import org.codelibs.jcifs.smb.internal.smb1.trans2.Trans2FindFirst2Response;
 import org.codelibs.jcifs.smb.internal.smb1.trans2.Trans2FindFirst2;
@@ -646,6 +647,39 @@ class SmbTransportImplTest {
 
         assertThrows(EOFException.class, () -> transport.doRecv(response));
         assertArrayEquals(new byte[100], read);
+    }
+
+    @Test
+    @DisplayName("the signature of an SMB1 reply covers the whole message, also what its word count leaves out")
+    void signatureCoversWhatTheWordCountLeavesOut() throws Exception {
+        setField(transport, "negotiated", mock(SmbNegotiationResponse.class));
+        when(cfg.getMaximumBufferSize()).thenReturn(0x10000);
+        when(ctx.getBufferCache()).thenReturn(new BufferCacheImpl(1, 0x10000));
+        // as Windows answers a request for the extended reply: 42 words declared, 50 sent
+        final byte[] frame = new byte[4 + SmbConstants.SMB1_HEADER_LENGTH + 1 + 100 + 2];
+        Encdec.enc_uint32be(frame.length - 4, frame, 0);
+        frame[4] = (byte) 0xFF;
+        frame[5] = 'S';
+        frame[6] = 'M';
+        frame[7] = 'B';
+        frame[8] = (byte) 0xA2;
+        final int words = 4 + SmbConstants.SMB1_HEADER_LENGTH;
+        frame[words] = 42;
+        frame[words + 1] = (byte) 0xFF;
+        // a byte mode pipe, for which the parser does not make up for the words left out
+        frame[words + 1 + 63] = 1;
+        final byte[] key = new byte[16];
+        new SMB1SigningDigest(key, false, 0).sign(frame, 4, frame.length - 4, new SmbComReadAndX(cfg), null);
+        setField(transport, "in", new ByteArrayInputStream(frame));
+        final SmbComNTCreateAndXResponse response = new SmbComNTCreateAndXResponse(cfg);
+        response.setCommand(frame[8]);
+        response.setExtended(true);
+        response.setDigest(new SMB1SigningDigest(key));
+        transport.peekKey();
+
+        transport.doRecv(response);
+
+        assertEquals(1, response.getFileType());
     }
 
     /** A successful READ_ANDX reply with its session header, carrying the given number of bytes. */

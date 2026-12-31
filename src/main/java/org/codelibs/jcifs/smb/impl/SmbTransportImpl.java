@@ -1734,6 +1734,9 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
             // the whole message is read before any of it is decoded, so that its signature is checked before anything
             // of it is used
             readFully(buffer, 4 + SMB1_HEADER_LENGTH, size - SMB1_HEADER_LENGTH);
+            if (resp instanceof final ServerMessageBlock smb1) {
+                smb1.setReceivedLength(size);
+            }
             resp.decode(buffer, 4);
 
             if (resp.getCommand() == ServerMessageBlock.SMB_COM_READ_ANDX
