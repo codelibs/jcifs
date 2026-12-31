@@ -1,5 +1,9 @@
 package org.codelibs.jcifs.smb1;
 
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import org.junit.jupiter.api.DisplayName;
+import java.io.ByteArrayOutputStream;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -343,5 +347,31 @@ class SmbRandomAccessFileTest {
 
         assertArrayEquals(Arrays.copyOf(content, buffer.length), buffer);
         assertEquals(buffer.length, smbRandomAccessFile.getFilePointer());
+    }
+
+    @Test
+    @DisplayName("writeUTF(): an embedded NUL takes two bytes, as DataOutput encodes it")
+    void writeUtfCountsAnEmbeddedNulAsTwoBytes() throws Exception {
+        final SmbRandomAccessFile raf = spy(smbRandomAccessFile);
+        final ByteArrayOutputStream written = new ByteArrayOutputStream();
+        doAnswer(invocation -> {
+            written.write(invocation.<byte[]> getArgument(0), invocation.getArgument(1), invocation.getArgument(2));
+            return null;
+        }).when(raf).write(any(byte[].class), anyInt(), anyInt());
+
+        raf.writeUTF("a\u0000b");
+
+        assertArrayEquals(new byte[] { 0, 4, 'a', (byte) 0xC0, (byte) 0x80, 'b' }, written.toByteArray());
+    }
+
+    @Test
+    @DisplayName("writeUTF(): a string too long for the 16-bit length is refused before anything is written")
+    void writeUtfRefusesAStringLongerThanItsLengthField() throws Exception {
+        final SmbRandomAccessFile raf = spy(smbRandomAccessFile);
+        doNothing().when(raf).write(any(byte[].class), anyInt(), anyInt());
+
+        assertThrows(SmbException.class, () -> raf.writeUTF("a".repeat(65536)));
+
+        verify(raf, never()).write(any(byte[].class), anyInt(), anyInt());
     }
 }

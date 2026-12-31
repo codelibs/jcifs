@@ -363,7 +363,7 @@ class Smb2ChangeNotifyRequestTest {
     }
 
     @Test
-    @DisplayName("Should handle maximum buffer size")
+    @DisplayName("a notify buffer above 64 KiB asks for no more than one credit covers")
     void testMaximumBufferSize() {
         // Given
         Configuration config = mock(Configuration.class);
@@ -376,7 +376,7 @@ class Smb2ChangeNotifyRequestTest {
 
         // Then
         int readBufferSize = SMBUtil.readInt4(buffer, 4);
-        assertEquals(Integer.MAX_VALUE, readBufferSize);
+        assertEquals(65536, readBufferSize);
     }
 
     @Test
