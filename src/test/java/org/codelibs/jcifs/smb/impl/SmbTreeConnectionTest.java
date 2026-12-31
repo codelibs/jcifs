@@ -335,6 +335,23 @@ class SmbTreeConnectionTest {
     }
 
     @Test
+    @DisplayName("a request follows a moved location onto a tree that is not marked as in DFS")
+    void ensureDFSResolved_movedLocationOnAnUnmarkedTree_adjustsTheRequest() throws Exception {
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/link/file"));
+        final SmbTreeImpl tree = mock(SmbTreeImpl.class);
+        final SmbTreeConnection c = referredConnection(loc, tree, "share", "other");
+        // as a tree connected again for a location that had already been moved
+        when(tree.isInDomainDfs()).thenReturn(false);
+        loc.handleDFSReferral(linkReferral("other", "share"), null);
+        final SmbComNTCreateAndX request = pathRequest();
+        when(request.getPath()).thenReturn("\\link\\file");
+
+        c.ensureDFSResolved(loc, request);
+
+        verify(request).setPath("\\file");
+    }
+
+    @Test
     @DisplayName("a link to a share of the same name on another server moves the connection there")
     void ensureDFSResolved_linkToTheSameShareNameOfAnotherServer_switchesTree() throws Exception {
         final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/link/file"));
