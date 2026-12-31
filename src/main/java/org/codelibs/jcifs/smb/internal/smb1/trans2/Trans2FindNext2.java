@@ -55,8 +55,9 @@ public class Trans2FindNext2 extends SmbComTransaction {
         this.informationLevel = Trans2FindFirst2.SMB_FILE_BOTH_DIRECTORY_INFO;
         this.tflags = 0x00;
         this.maxParameterCount = 8;
-        this.maxItems = batchCount;
-        this.maxDataCount = batchSize;
+        // both counts go on the wire in 16 bits
+        this.maxItems = Math.min(batchCount, 0xFFFF);
+        this.maxDataCount = Math.min(batchSize, 0xFFFF);
         this.maxSetupCount = 0;
     }
 

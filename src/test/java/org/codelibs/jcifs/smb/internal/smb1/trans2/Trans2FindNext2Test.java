@@ -312,4 +312,15 @@ class Trans2FindNext2Test {
         }
         return new String(buffer, offset, length);
     }
+
+    @Test
+    void listLimitsAbove16BitsAreSentAsTheLargestValue() {
+        trans2FindNext2 = new Trans2FindNext2(config, TEST_SID, TEST_RESUME_KEY, TEST_FILENAME, 65536, 65536);
+        byte[] buffer = new byte[256];
+        trans2FindNext2.writeParametersWireFormat(buffer, 0);
+
+        // SearchCount follows the search ID
+        assertEquals(0xFFFF, org.codelibs.jcifs.smb.internal.util.SMBUtil.readInt2(buffer, 2));
+        assertTrue(trans2FindNext2.toString().contains(",maxDataCount=65535,"), trans2FindNext2.toString());
+    }
 }

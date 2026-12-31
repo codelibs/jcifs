@@ -142,31 +142,34 @@ public abstract class DirFileEntryEnumIteratorBase implements CloseableIterator<
     }
 
     /**
-     * Advances to the next file entry in the enumeration.
+     * Advances to the next file entry in the enumeration, fetching further pages as needed.
      *
-     * @param last whether this is the last attempt to advance
      * @return the next file entry, or null if no more entries
      * @throws CIFSException if an error occurs during enumeration
      */
-    protected final FileEntry advance(final boolean last) throws CIFSException {
-        final FileEntry[] results = getResults();
-        while (this.ridx < results.length) {
-            final FileEntry itm = results[this.ridx];
-            this.ridx++;
-            if (filter(itm)) {
-                return itm;
+    protected final FileEntry advance() throws CIFSException {
+        boolean fetched = false;
+        while (true) {
+            final FileEntry[] results = getResults();
+            while (this.ridx < results.length) {
+                final FileEntry itm = results[this.ridx];
+                this.ridx++;
+                if (filter(itm)) {
+                    return itm;
+                }
             }
-        }
 
-        if (!last && !isDone()) {
+            // a reply without entries ends the listing, one whose entries were all filtered out does not
+            if (fetched && results.length == 0 || isDone()) {
+                return null;
+            }
             if (!fetchMore()) {
                 doClose();
                 return null;
             }
             this.ridx = 0;
-            return advance(true);
+            fetched = true;
         }
-        return null;
     }
 
     /**
@@ -255,7 +258,7 @@ public abstract class DirFileEntryEnumIteratorBase implements CloseableIterator<
         }
         final FileEntry n = this.next;
         try {
-            final FileEntry ne = advance(false);
+            final FileEntry ne = advance();
             if (ne == null) {
                 closeAtEndOfListing();
                 return n;
