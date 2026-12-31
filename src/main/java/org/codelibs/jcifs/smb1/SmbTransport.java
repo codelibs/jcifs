@@ -136,6 +136,13 @@ public class SmbTransport extends Transport implements SmbConstants {
         this.localPort = localPort;
     }
 
+    // The session setup, the read and write requests and the frame length all carry these sizes, or counts derived
+    // from them, in 16 bits
+    void limitBufferSizes() {
+        snd_buf_size = Math.min(Math.min(snd_buf_size, server.maxBufferSize), 0xFFFF);
+        rcv_buf_size = Math.min(rcv_buf_size, 0xFFFF);
+    }
+
     synchronized SmbSession getSmbSession() {
         return getSmbSession(new NtlmPasswordAuthentication(null, null, null));
     }
@@ -408,7 +415,7 @@ public class SmbTransport extends Transport implements SmbConstants {
         if (maxMpxCount < 1) {
             maxMpxCount = 1;
         }
-        snd_buf_size = Math.min(snd_buf_size, server.maxBufferSize);
+        limitBufferSizes();
         capabilities &= server.capabilities;
         if ((server.capabilities & CAP_EXTENDED_SECURITY) == CAP_EXTENDED_SECURITY) {
             capabilities |= CAP_EXTENDED_SECURITY; // & doesn't copy high bit

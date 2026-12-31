@@ -252,8 +252,10 @@ public class SmbComNegotiateResponse extends ServerMessageBlock implements SmbNe
         if (this.maxMpxCount < 1) {
             this.maxMpxCount = 1;
         }
-        this.snd_buf_size = Math.min(this.snd_buf_size, this.server.maxBufferSize);
-        this.recv_buf_size = Math.min(this.recv_buf_size, this.server.maxBufferSize);
+        // The session setup, the read and write requests and the frame length all carry these sizes, or counts derived
+        // from them, in 16 bits
+        this.snd_buf_size = Math.min(Math.min(this.snd_buf_size, this.server.maxBufferSize), 0xFFFF);
+        this.recv_buf_size = Math.min(Math.min(this.recv_buf_size, this.server.maxBufferSize), 0xFFFF);
         this.tx_buf_size = Math.min(this.tx_buf_size, this.server.maxBufferSize);
 
         this.capabilities &= this.server.scapabilities;

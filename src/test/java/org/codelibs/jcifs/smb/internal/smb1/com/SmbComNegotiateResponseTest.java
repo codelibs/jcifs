@@ -11,11 +11,13 @@ import static org.mockito.Mockito.when;
 import java.io.UnsupportedEncodingException;
 import java.lang.reflect.Field;
 import java.util.Date;
+import java.util.Properties;
 
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.DialectVersion;
 import org.codelibs.jcifs.smb.SmbConstants;
 import org.codelibs.jcifs.smb.config.BaseConfiguration;
+import org.codelibs.jcifs.smb.config.PropertyConfiguration;
 import org.codelibs.jcifs.smb.context.BaseContext;
 import org.codelibs.jcifs.smb.internal.SmbNegotiationRequest;
 import org.codelibs.jcifs.smb.internal.util.SMBUtil;
@@ -210,6 +212,24 @@ public class SmbComNegotiateResponseTest {
         assertTrue(response.isValid(mockContext, request));
         // After negotiation, check if unicode capability is preserved
         assertTrue((response.getNegotiatedCapabilities() & SmbConstants.CAP_UNICODE) != 0);
+    }
+
+    @Test
+    @DisplayName("Verify isValid keeps the buffer sizes within the 16 bits the protocol carries")
+    public void shouldKeepBufferSizesWithin16Bits() throws Exception {
+        Properties properties = new Properties();
+        properties.setProperty("jcifs.client.rcv_buf_size", "1048576");
+        properties.setProperty("jcifs.client.snd_buf_size", "1048576");
+        CIFSContext context = new BaseContext(new PropertyConfiguration(properties));
+        SmbComNegotiateResponse negotiated = new SmbComNegotiateResponse(context);
+        setDialectIndex(negotiated, 5);
+        negotiated.getServerData().maxBufferSize = 131072;
+        negotiated.getServerData().scapabilities = SmbConstants.CAP_EXTENDED_SECURITY;
+
+        assertTrue(negotiated.isValid(context, mock(SmbNegotiationRequest.class)));
+
+        assertEquals(0xFFFF, negotiated.getSendBufferSize());
+        assertEquals(0xFFFF, negotiated.getReceiveBufferSize());
     }
 
     @Test
