@@ -2444,7 +2444,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                             if (log.isTraceEnabled()) {
                                 log.trace("Wait returned " + isDisconnected());
                             }
-                            if (isDisconnected()) {
+                            if (isDisconnected() && !isComplete(resp)) {
                                 throw new EOFException("Transport closed while waiting for result");
                             }
                         }
