@@ -15,6 +15,7 @@ import static org.mockito.Mockito.when;
 
 import java.net.MalformedURLException;
 import java.net.UnknownHostException;
+import java.util.Arrays;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -270,8 +271,32 @@ class SmbRandomAccessFileTest {
 
         smbRandomAccessFile.readFully(buffer);
         assertArrayEquals(new byte[] { 10, 20, 30, 40, 50 }, buffer);
-        // Note: There appears to be a bug in the implementation where readFully
-        // incorrectly updates the file pointer twice
-        assertEquals(10, smbRandomAccessFile.getFilePointer());
+        assertEquals(5, smbRandomAccessFile.getFilePointer());
+    }
+
+    @Test
+    void testReadFullyContinuesWhereAShortReadStopped() throws SmbException {
+        byte[] content = new byte[32];
+        for (int i = 0; i < content.length; i++) {
+            content[i] = (byte) i;
+        }
+
+        // Serve at most three bytes per request, from the offset the request names
+        doAnswer(invocation -> {
+            byte[] parameters = new byte[32];
+            invocation.<SmbComReadAndX> getArgument(0).writeParameterWordsWireFormat(parameters, 0);
+            int offset = ServerMessageBlock.readInt4(parameters, 2);
+            int count = ServerMessageBlock.readInt2(parameters, 6);
+            SmbComReadAndXResponse response = invocation.getArgument(1);
+            response.dataLength = Math.min(Math.min(3, count), content.length - offset);
+            System.arraycopy(content, offset, response.b, response.off, response.dataLength);
+            return null;
+        }).when(smbFile).send(any(SmbComReadAndX.class), any(SmbComReadAndXResponse.class));
+
+        byte[] buffer = new byte[10];
+        smbRandomAccessFile.readFully(buffer);
+
+        assertArrayEquals(Arrays.copyOf(content, buffer.length), buffer);
+        assertEquals(buffer.length, smbRandomAccessFile.getFilePointer());
     }
 }
