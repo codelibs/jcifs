@@ -415,7 +415,7 @@ class Smb2IoctlRequestTest {
 
         // MaxOutputResponse is at offset 44 of the request structure
         final int size = org.codelibs.jcifs.smb.internal.util.SMBUtil.readInt4(buffer, 44);
-        // what the default configuration asks for: Windows refuses 65536 over SMB 2.0.2
+        // what the default configuration asks for: asking for 65536 gets a copy refused by Windows over SMB 2.0.2
         assertEquals(65016, size);
     }
 }
