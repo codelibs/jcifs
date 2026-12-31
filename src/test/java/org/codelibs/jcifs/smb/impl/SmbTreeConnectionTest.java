@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -34,6 +35,7 @@ import org.codelibs.jcifs.smb.SmbTreeHandle;
 import org.codelibs.jcifs.smb.internal.CommonServerMessageBlockRequest;
 import org.codelibs.jcifs.smb.internal.CommonServerMessageBlockResponse;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComClose;
+import org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndX;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -254,6 +256,26 @@ class SmbTreeConnectionTest {
         assertSame(loc, res);
         // No connect attempts expected
         verify(c, never()).connectWrapException(any());
+    }
+
+    @Test
+    @DisplayName("ensureDFSResolved leaves a request that names no path alone on a tree reached through DFS")
+    void ensureDFSResolved_pathlessRequestInDomainDfs_noop() throws Exception {
+        final SmbTreeConnection c = spy(newConn());
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/"));
+        final SmbTreeImpl tree = mock(SmbTreeImpl.class);
+        when(tree.acquire()).thenReturn(tree);
+        when(tree.acquire(false)).thenReturn(tree);
+        when(tree.isInDomainDfs()).thenReturn(true);
+        setTree(c, tree);
+        final SmbTreeHandleImpl handle = mock(SmbTreeHandleImpl.class);
+        final SmbSessionImpl session = mock(SmbSessionImpl.class);
+        when(handle.getSession()).thenReturn(session);
+        when(session.getTransport()).thenReturn(mock(SmbTransportImpl.class));
+        doReturn(handle).when(c).connectWrapException(loc);
+
+        // a read, like the continuation of a directory search, names an open handle rather than a path
+        assertSame(loc, c.ensureDFSResolved(loc, mock(SmbComReadAndX.class)));
     }
 
     @Test

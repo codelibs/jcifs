@@ -879,8 +879,9 @@ class SmbTreeConnection {
 
                 return loc;
             } else {
-                if (!t.isInDomainDfs() || (request instanceof NtTransQuerySecurityDesc) || (request instanceof SmbComClose)
-                        || (request instanceof SmbComFindClose2)) {
+                // a request that names no path works on an open file or search, which has no referral of its own
+                if (!t.isInDomainDfs() || request != null && request.getPath() == null || (request instanceof NtTransQuerySecurityDesc)
+                        || (request instanceof SmbComClose) || (request instanceof SmbComFindClose2)) {
                     log.trace("Not in DFS");
                     return loc;
                 }
