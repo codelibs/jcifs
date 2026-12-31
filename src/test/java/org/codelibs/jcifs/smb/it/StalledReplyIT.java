@@ -15,22 +15,33 @@
  */
 package org.codelibs.jcifs.smb.it;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.OutputStream;
 import java.util.Arrays;
 import java.util.Properties;
+import java.util.Random;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
 import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.DialectVersion;
 import org.codelibs.jcifs.smb.impl.SmbException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
+import org.codelibs.jcifs.smb.impl.SmbRandomAccessFile;
+import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.codelibs.jcifs.smb.it.env.TcpRelay;
+import org.codelibs.jcifs.smb.util.Encdec;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -67,6 +78,12 @@ class StalledReplyIT extends AbstractSmbIT {
     private static final long TIMED_OUT_BOUND_MILLIS = 30_000;
 
     private static final long INTERRUPT_BOUND_MILLIS = 5_000;
+
+    private static final int LARGE_BYTES = 1 << 20;
+    private static final int STATUS_FILE_CLOSED = 0xC0000128;
+    private static final byte SMB2_READ = 0x08;
+    private static final byte SMB2_FLAGS_ASYNC = 0x02;
+    private static final byte SMB2_FLAGS_SIGNED = 0x08;
 
     @Test
     @DisplayName("the response timeout ends a wait for a reply that never comes")
@@ -127,6 +144,103 @@ class StalledReplyIT extends AbstractSmbIT {
         }
     }
 
+    /** The late reply to a large read is over 64 KiB, which the connection has to get past without losing its place. */
+    @Test
+    @DisplayName("an interrupted large read leaves the connection in step for the others using it")
+    void interruptedReadKeepsTheConnection() throws Exception {
+        abandonReadAndCarryOn(server().share(), new Properties(), new CountDownLatch(0), (fromServer, message) -> {});
+    }
+
+    @Test
+    @RequiresDialect(DialectVersion.SMB300)
+    @DisplayName("an interrupted large read leaves an encrypted connection in step")
+    void interruptedReadKeepsTheEncryptedConnection() throws Exception {
+        final Properties props = new Properties();
+        props.setProperty("jcifs.client.encryptionEnabled", "true");
+        abandonReadAndCarryOn(server().encryptedShare(), props, new CountDownLatch(0), (fromServer, message) -> {});
+    }
+
+    /**
+     * A server may report some errors without signing them. A request somebody waits for accepts that, so the same
+     * reply arriving after its request was abandoned must not cost everybody else their connection.
+     *
+     * <p>
+     * What is altered is the first reply to the abandoned READ, found by its message id: a server may announce a read
+     * with STATUS_PENDING before it answers, and other reads may be answered first.
+     * </p>
+     */
+    @Test
+    @DisplayName("a late unsigned error reply does not drop the connection")
+    void lateUnsignedErrorReplyKeepsTheConnection() throws Exception {
+        final Properties props = new Properties();
+        props.setProperty("jcifs.client.signingEnforced", "true");
+        final AtomicLong abandonedRead = new AtomicLong(-1);
+        final CountDownLatch altered = new CountDownLatch(1);
+        abandonReadAndCarryOn(server().share(), props, altered, (fromServer, message) -> {
+            if (message[0] != (byte) 0xFE || message[12] != SMB2_READ) {
+                return;
+            }
+            final long mid = Encdec.dec_uint64le(message, 24);
+            if (!fromServer) {
+                abandonedRead.compareAndSet(-1, mid);
+            } else if (mid == abandonedRead.get() && altered.getCount() > 0) {
+                Encdec.enc_uint32le(STATUS_FILE_CLOSED, message, 8);
+                message[16] &= ~(SMB2_FLAGS_SIGNED | SMB2_FLAGS_ASYNC);
+                Arrays.fill(message, 48, 64, (byte) 0);
+                altered.countDown();
+            }
+        });
+    }
+
+    /**
+     * Interrupts a read whose reply is held back, then uses another file on the same connection once the reply has
+     * been let through.
+     */
+    private void abandonReadAndCarryOn(final String shareName, final Properties props, final CountDownLatch answered,
+            final BiConsumer<Boolean, byte[]> alteration) throws Exception {
+        final byte[] content = new byte[LARGE_BYTES];
+        new Random(42).nextBytes(content);
+        final CIFSContext direct = server().context(props);
+        final SmbFile dir = createWorkDir(direct, shareName);
+        try (TcpRelay relay = TcpRelay.to(server().host(), server().port())) {
+            final SmbFile written = new SmbFile(dir, "large.bin");
+            try (OutputStream out = written.getOutputStream()) {
+                out.write(content);
+            }
+            final AtomicBoolean holding = new AtomicBoolean();
+            relay.inspectMessages((fromServer, message) -> {
+                if (holding.get()) {
+                    alteration.accept(fromServer, message);
+                }
+            });
+            props.setProperty("jcifs.client.responseTimeout", String.valueOf(LONG_RESPONSE_TIMEOUT_MILLIS));
+            final CIFSContext context = server().context(props);
+            final String url = "smb://" + relay.host() + ":" + relay.port() + written.getURL().getPath();
+            try (SmbRandomAccessFile abandoned = new SmbRandomAccessFile(new SmbFile(url, context), "r");
+                    SmbRandomAccessFile other = new SmbRandomAccessFile(new SmbFile(url, context), "r")) {
+                other.readFully(new byte[16]);
+                final int connections = relay.acceptedConnections();
+
+                holding.set(true);
+                relay.holdReplies();
+                interruptWhileWaiting(() -> {
+                    abandoned.readFully(new byte[LARGE_BYTES]);
+                    return null;
+                });
+                assertTrue(answered.await(10, TimeUnit.SECONDS), "the reply to be altered never came, so nothing would be tested");
+                relay.releaseReplies();
+
+                final byte[] read = new byte[LARGE_BYTES];
+                other.seek(0);
+                other.readFully(read);
+                assertArrayEquals(content, read);
+                assertEquals(connections, relay.acceptedConnections(), "the client had to reconnect");
+            }
+        } finally {
+            deleteQuietly(dir);
+        }
+    }
+
     private CIFSContext contextWithResponseTimeout(final long millis) throws Exception {
         final Properties props = new Properties();
         props.setProperty("jcifs.client.responseTimeout", String.valueOf(millis));
@@ -135,21 +249,5 @@ class StalledReplyIT extends AbstractSmbIT {
 
     private static String relayedUrl(final TcpRelay relay, final String path) {
         return "smb://" + relay.host() + ":" + relay.port() + "/" + server().share() + "/" + path;
-    }
-
-    /**
-     * Waits until the thread is parked, which is where a request waiting for its
-     * reply sits. Interrupting it any earlier would test whatever it was doing first.
-     */
-    private static void awaitWaiting(final Thread thread) throws InterruptedException {
-        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (System.nanoTime() < deadline) {
-            final Thread.State state = thread.getState();
-            if (state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING) {
-                return;
-            }
-            Thread.sleep(10);
-        }
-        throw new AssertionError("the request never started waiting; its thread is " + thread.getState());
     }
 }

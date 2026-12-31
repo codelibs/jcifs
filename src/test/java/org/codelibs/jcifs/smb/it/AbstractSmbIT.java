@@ -15,10 +15,16 @@
  */
 package org.codelibs.jcifs.smb.it;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.DialectVersion;
@@ -100,6 +106,50 @@ public abstract class AbstractSmbIT {
             out.write(contents.getBytes(StandardCharsets.UTF_8));
         }
         return file;
+    }
+
+    /**
+     * Waits until the thread is parked, which is where a request waiting for its reply sits. Interrupting it any
+     * earlier would test whatever it was doing first.
+     *
+     * @param thread the thread making the request
+     * @throws InterruptedException if interrupted while waiting
+     */
+    protected static void awaitWaiting(final Thread thread) throws InterruptedException {
+        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            final Thread.State state = thread.getState();
+            if (state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING) {
+                return;
+            }
+            Thread.sleep(10);
+        }
+        throw new AssertionError("the request never started waiting; its thread is " + thread.getState());
+    }
+
+    /**
+     * Starts an operation on a thread of its own, interrupts it while it waits for a reply, and requires it to fail.
+     * The caller holds the replies back first, so that there is a wait to interrupt.
+     *
+     * @param operation the request to abandon
+     * @throws InterruptedException if interrupted while waiting
+     */
+    protected static void interruptWhileWaiting(final Callable<?> operation) throws InterruptedException {
+        final AtomicReference<Throwable> failure = new AtomicReference<>();
+        final Thread worker = new Thread(() -> {
+            try {
+                operation.call();
+            } catch (final Throwable t) {
+                failure.set(t);
+            }
+        }, "interrupted-request");
+        worker.setDaemon(true);
+        worker.start();
+        awaitWaiting(worker);
+        worker.interrupt();
+        worker.join(TimeUnit.SECONDS.toMillis(5));
+        assertFalse(worker.isAlive(), "the thread was still waiting after it was interrupted");
+        assertNotNull(failure.get(), "the interrupted request should have failed");
     }
 
     /**

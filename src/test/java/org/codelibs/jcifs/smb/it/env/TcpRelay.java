@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 
 import org.slf4j.Logger;
@@ -66,6 +67,8 @@ public final class TcpRelay implements AutoCloseable {
     private final List<Socket> relayed = Collections.synchronizedList(new ArrayList<>());
 
     private volatile boolean closed;
+
+    private final AtomicInteger accepted = new AtomicInteger();
 
     /** Guards {@link #holdingReplies}; pumps carrying server bytes wait on it while replies are held. */
     private final Object replyGate = new Object();
@@ -120,6 +123,13 @@ public final class TcpRelay implements AutoCloseable {
      */
     public int port() {
         return this.listener.getLocalPort();
+    }
+
+    /**
+     * @return how many connections have been made through this relay, so a test can tell whether a client reconnected
+     */
+    public int acceptedConnections() {
+        return this.accepted.get();
     }
 
     /**
@@ -198,6 +208,7 @@ public final class TcpRelay implements AutoCloseable {
             try {
                 client = this.listener.accept();
                 server = new Socket(this.targetHost, this.targetPort);
+                this.accepted.incrementAndGet();
                 this.relayed.add(client);
                 this.relayed.add(server);
                 pump(client, server, false);
@@ -252,7 +263,7 @@ public final class TcpRelay implements AutoCloseable {
     }
 
     private void pumpMessages(final DataInputStream in, final OutputStream out, final boolean carriesReplies,
-            final BiConsumer<Boolean, byte[]> messages) throws IOException {
+            final BiConsumer<Boolean, byte[]> messages) throws IOException, InterruptedException {
         while (true) {
             final int header;
             try {
@@ -269,6 +280,9 @@ public final class TcpRelay implements AutoCloseable {
             framed[2] = (byte) (header >>> 8);
             framed[3] = (byte) header;
             System.arraycopy(message, 0, framed, 4, message.length);
+            if (carriesReplies) {
+                awaitReplyRelease();
+            }
             out.write(framed);
             out.flush();
         }
