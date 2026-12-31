@@ -21,6 +21,7 @@ package org.codelibs.jcifs.smb1.dcerpc;
 
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.Locale;
 
 import org.codelibs.jcifs.smb1.dcerpc.msrpc.lsarpc;
 import org.codelibs.jcifs.smb1.dcerpc.msrpc.netdfs;
@@ -69,7 +70,7 @@ public class DcerpcBinding {
     void setOption(final String key, final Object val) throws DcerpcException {
         if (key.equals("endpoint")) {
             endpoint = val.toString();
-            final String lep = endpoint.toLowerCase();
+            final String lep = endpoint.toLowerCase(Locale.ROOT);
             if (lep.startsWith("\\pipe\\")) {
                 final String iface = (String) INTERFACES.get(lep.substring(6));
                 if (iface != null) {

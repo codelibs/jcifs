@@ -21,6 +21,7 @@ package org.codelibs.jcifs.smb1.netbios;
 
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.Charset;
+import java.util.Locale;
 
 import org.codelibs.jcifs.smb1.Config;
 import org.codelibs.jcifs.smb1.util.Hexdump;
@@ -61,7 +62,7 @@ public class Name {
         if (name.length() > 15) {
             name = name.substring(0, 15);
         }
-        this.name = name.toUpperCase();
+        this.name = name.toUpperCase(Locale.ROOT);
         this.hexCode = hexCode;
         this.scope = scope != null && scope.length() > 0 ? scope : DEFAULT_SCOPE;
         this.srcHashCode = 0;

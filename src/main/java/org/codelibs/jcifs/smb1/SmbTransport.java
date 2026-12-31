@@ -30,6 +30,7 @@ import java.net.Socket;
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.ListIterator;
+import java.util.Locale;
 
 import org.codelibs.jcifs.smb1.netbios.Name;
 import org.codelibs.jcifs.smb1.netbios.NbtAddress;
@@ -813,7 +814,7 @@ public class SmbTransport extends Transport implements SmbConstants {
             dr.ttl = resp.referrals[di].ttl;
             dr.expiration = expiration;
             if (path.equals("")) {
-                dr.server = resp.referrals[di].path.substring(1).toLowerCase();
+                dr.server = resp.referrals[di].path.substring(1).toLowerCase(Locale.ROOT);
             } else {
                 dfsPathSplit(resp.referrals[di].node, arr);
                 dr.server = arr[1];
@@ -855,7 +856,7 @@ public class SmbTransport extends Transport implements SmbConstants {
             dr.ttl = resp.referrals[di].ttl;
             dr.expiration = expiration;
             if (path.equals("")) {
-                dr.server = resp.referrals[di].path.substring(1).toLowerCase();
+                dr.server = resp.referrals[di].path.substring(1).toLowerCase(Locale.ROOT);
             } else {
                 dfsPathSplit(resp.referrals[di].node, arr);
                 dr.server = arr[1];

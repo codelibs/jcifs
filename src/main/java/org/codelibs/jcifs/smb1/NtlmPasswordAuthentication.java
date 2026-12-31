@@ -25,6 +25,7 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.Principal;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Random;
 
 import org.codelibs.jcifs.smb1.util.DES;
@@ -103,7 +104,7 @@ public final class NtlmPasswordAuthentication implements Principal, Serializable
         final byte[] p24 = new byte[24];
         byte[] passwordBytes;
         try {
-            passwordBytes = password.toUpperCase().getBytes(SmbConstants.OEM_ENCODING);
+            passwordBytes = password.toUpperCase(Locale.ROOT).getBytes(SmbConstants.OEM_ENCODING);
         } catch (final UnsupportedEncodingException uee) {
             throw new RuntimeException("Try setting org.codelibs.jcifs.smb1.encoding=US-ASCII", uee);
         }
@@ -170,8 +171,8 @@ public final class NtlmPasswordAuthentication implements Principal, Serializable
             final MD4 md4 = new MD4();
             md4.update(password.getBytes(SmbConstants.UNI_ENCODING));
             HMACT64 hmac = new HMACT64(md4.digest());
-            hmac.update(user.toUpperCase().getBytes(SmbConstants.UNI_ENCODING));
-            hmac.update(domain.toUpperCase().getBytes(SmbConstants.UNI_ENCODING));
+            hmac.update(user.toUpperCase(Locale.ROOT).getBytes(SmbConstants.UNI_ENCODING));
+            hmac.update(domain.toUpperCase(Locale.ROOT).getBytes(SmbConstants.UNI_ENCODING));
             hmac = new HMACT64(hmac.digest());
             hmac.update(challenge);
             hmac.update(clientChallenge);
@@ -250,7 +251,7 @@ public final class NtlmPasswordAuthentication implements Principal, Serializable
             final MD4 md4 = new MD4();
             md4.update(password.getBytes(SmbConstants.UNI_ENCODING));
             final HMACT64 hmac = new HMACT64(md4.digest());
-            hmac.update(username.toUpperCase().getBytes(SmbConstants.UNI_ENCODING));
+            hmac.update(username.toUpperCase(Locale.ROOT).getBytes(SmbConstants.UNI_ENCODING));
             hmac.update(domain.getBytes(SmbConstants.UNI_ENCODING));
             return hmac.digest();
         } catch (final UnsupportedEncodingException uee) {
@@ -638,8 +639,8 @@ public final class NtlmPasswordAuthentication implements Principal, Serializable
                 }
 
                 HMACT64 hmac = new HMACT64(md4.digest());
-                hmac.update(username.toUpperCase().getBytes(SmbConstants.UNI_ENCODING));
-                hmac.update(domain.toUpperCase().getBytes(SmbConstants.UNI_ENCODING));
+                hmac.update(username.toUpperCase(Locale.ROOT).getBytes(SmbConstants.UNI_ENCODING));
+                hmac.update(domain.toUpperCase(Locale.ROOT).getBytes(SmbConstants.UNI_ENCODING));
                 final byte[] ntlmv2Hash = hmac.digest();
                 hmac = new HMACT64(ntlmv2Hash);
                 hmac.update(challenge);
@@ -666,7 +667,8 @@ public final class NtlmPasswordAuthentication implements Principal, Serializable
     @Override
     public boolean equals(final Object obj) {
         if (obj instanceof final NtlmPasswordAuthentication ntlm) {
-            if (ntlm.domain.toUpperCase().equals(domain.toUpperCase()) && ntlm.username.toUpperCase().equals(username.toUpperCase())) {
+            if (ntlm.domain.toUpperCase(Locale.ROOT).equals(domain.toUpperCase(Locale.ROOT))
+                    && ntlm.username.toUpperCase(Locale.ROOT).equals(username.toUpperCase(Locale.ROOT))) {
                 if (hashesExternal && ntlm.hashesExternal) {
                     return Arrays.equals(ansiHash, ntlm.ansiHash) && Arrays.equals(unicodeHash, ntlm.unicodeHash);
                     /* This still isn't quite right. If one npa object does not have external
@@ -687,7 +689,7 @@ public final class NtlmPasswordAuthentication implements Principal, Serializable
      */
     @Override
     public int hashCode() {
-        return getName().toUpperCase().hashCode();
+        return getName().toUpperCase(Locale.ROOT).hashCode();
     }
 
     /**

@@ -22,6 +22,7 @@ package org.codelibs.jcifs.smb1.ntlmssp;
 import java.io.IOException;
 import java.net.UnknownHostException;
 import java.security.SecureRandom;
+import java.util.Locale;
 
 import org.codelibs.jcifs.smb1.Config;
 import org.codelibs.jcifs.smb1.NtlmPasswordAuthentication;
@@ -439,13 +440,13 @@ public class Type3Message extends NtlmMessage {
             final String userName = getUser();
             byte[] user = null;
             if (userName != null && userName.length() != 0) {
-                user = unicode ? userName.getBytes(UNI_ENCODING) : userName.toUpperCase().getBytes(oem);
+                user = unicode ? userName.getBytes(UNI_ENCODING) : userName.toUpperCase(Locale.ROOT).getBytes(oem);
             }
             final int userLength = user != null ? user.length : 0;
             final String workstationName = getWorkstation();
             byte[] workstation = null;
             if (workstationName != null && workstationName.length() != 0) {
-                workstation = unicode ? workstationName.getBytes(UNI_ENCODING) : workstationName.toUpperCase().getBytes(oem);
+                workstation = unicode ? workstationName.getBytes(UNI_ENCODING) : workstationName.toUpperCase(Locale.ROOT).getBytes(oem);
             }
             final int workstationLength = workstation != null ? workstation.length : 0;
             final byte[] lmResponse = getLMResponse();

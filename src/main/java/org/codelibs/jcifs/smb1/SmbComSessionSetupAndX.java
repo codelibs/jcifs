@@ -18,6 +18,8 @@
 
 package org.codelibs.jcifs.smb1;
 
+import java.util.Locale;
+
 class SmbComSessionSetupAndX extends AndXServerMessageBlock {
 
     private static final int BATCH_LIMIT = Config.getInt("jcifs.client.SessionSetupAndX.TreeConnectAndX", 1);
@@ -75,9 +77,9 @@ class SmbComSessionSetupAndX extends AndXServerMessageBlock {
                 }
                 accountName = auth.username;
                 if (useUnicode) {
-                    accountName = accountName.toUpperCase();
+                    accountName = accountName.toUpperCase(Locale.ROOT);
                 }
-                primaryDomain = auth.domain.toUpperCase();
+                primaryDomain = auth.domain.toUpperCase(Locale.ROOT);
             } else if (cred instanceof byte[]) {
                 blob = (byte[]) cred;
             } else {
@@ -91,9 +93,9 @@ class SmbComSessionSetupAndX extends AndXServerMessageBlock {
             ntHash = new byte[0];
             accountName = auth.username;
             if (useUnicode) {
-                accountName = accountName.toUpperCase();
+                accountName = accountName.toUpperCase(Locale.ROOT);
             }
-            primaryDomain = auth.domain.toUpperCase();
+            primaryDomain = auth.domain.toUpperCase(Locale.ROOT);
         } else {
             throw new SmbException("Unsupported");
         }

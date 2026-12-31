@@ -21,6 +21,7 @@ package org.codelibs.jcifs.smb1;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.Locale;
 
 import org.codelibs.jcifs.smb1.util.LogStream;
 
@@ -96,7 +97,7 @@ public class Dfs {
             if (dr != null) {
                 final DfsReferral start = dr;
                 do {
-                    final String domain = dr.server.toLowerCase();
+                    final String domain = dr.server.toLowerCase(Locale.ROOT);
                     entry.map.put(domain, new HashMap());
                     dr = dr.next;
                 } while (dr != start);
@@ -127,7 +128,7 @@ public class Dfs {
         if (domains == null) {
             return false;
         }
-        domain = domain.toLowerCase();
+        domain = domain.toLowerCase(Locale.ROOT);
         return domains.get(domain) != null;
     }
 
@@ -232,14 +233,14 @@ public class Dfs {
          */
         final HashMap domains = getTrustedDomains(auth);
         if (domains != null) {
-            domain = domain.toLowerCase();
+            domain = domain.toLowerCase(Locale.ROOT);
             /* domain-based DFS root shares to links for each
              */
             final HashMap roots = (HashMap) domains.get(domain);
             if (roots != null) {
                 SmbTransport trans = null;
 
-                root = root.toLowerCase();
+                root = root.toLowerCase(Locale.ROOT);
 
                 /* The link entries contain maps of referrals by path representing DFS links.
                  * Note that paths are relative to the root like "\" and not "\example.com\root".
@@ -334,7 +335,7 @@ public class Dfs {
             if (!path.equals("\\")) {
                 key += path;
             }
-            key = key.toLowerCase();
+            key = key.toLowerCase(Locale.ROOT);
 
             final Iterator iter = referrals.map.keySet().iterator();
             while (iter.hasNext()) {
@@ -370,7 +371,7 @@ public class Dfs {
         server = path.substring(1, s1);
         share = path.substring(s1 + 1, s2);
 
-        key = path.substring(0, dr.pathConsumed).toLowerCase();
+        key = path.substring(0, dr.pathConsumed).toLowerCase(Locale.ROOT);
 
         /* Samba has a tendency to return referral paths and pathConsumed values
          * in such a way that there can be a slash at the end of the path. This

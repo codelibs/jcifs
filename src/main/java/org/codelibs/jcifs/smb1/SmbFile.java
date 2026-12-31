@@ -29,6 +29,7 @@ import java.security.Principal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.Locale;
 
 import org.codelibs.jcifs.smb.util.Strings;
 import org.codelibs.jcifs.smb1.dcerpc.DcerpcHandle;
@@ -2772,10 +2773,10 @@ public class SmbFile extends URLConnection implements SmbConstants {
         try {
             hash = getAddress().hashCode();
         } catch (final UnknownHostException uhe) {
-            hash = getServer().toUpperCase().hashCode();
+            hash = getServer().toUpperCase(Locale.ROOT).hashCode();
         }
         getUncPath0();
-        return hash + canon.toUpperCase().hashCode();
+        return hash + canon.toUpperCase(Locale.ROOT).hashCode();
     }
 
     /**
