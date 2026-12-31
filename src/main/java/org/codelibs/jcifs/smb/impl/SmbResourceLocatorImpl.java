@@ -780,7 +780,7 @@ class SmbResourceLocatorImpl implements SmbResourceLocatorInternal, Cloneable {
         if (pathConsumed < 0) {
             log.warn("Path consumed out of range " + pathConsumed);
             pathConsumed = 0;
-        } else if (pathConsumed > this.unc.length()) {
+        } else if (pathConsumed > oldUncPath.length()) {
             log.warn("Path consumed out of range " + pathConsumed);
             pathConsumed = oldUncPath.length();
         }

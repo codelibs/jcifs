@@ -63,6 +63,7 @@ import org.codelibs.jcifs.smb.internal.dfs.DfsReferralResponseBuffer;
 import org.codelibs.jcifs.smb.internal.dfs.Referral;
 import org.codelibs.jcifs.smb.internal.smb1.AndXServerMessageBlock;
 import org.codelibs.jcifs.smb.internal.smb1.ServerMessageBlock;
+import org.codelibs.jcifs.smb.internal.smb1.com.SmbComSessionSetupAndX;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComBlankResponse;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComLockingAndX;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComNegotiate;
@@ -1730,29 +1731,25 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 throw new IOException("Invalid payload size: " + size);
             }
             final int errorCode = Encdec.dec_uint32le(buffer, 9) & 0xFFFFFFFF;
+            // the whole message is read before any of it is decoded, so that its signature is checked before anything
+            // of it is used
+            readFully(buffer, 4 + SMB1_HEADER_LENGTH, size - SMB1_HEADER_LENGTH);
+            if (resp instanceof final ServerMessageBlock smb1) {
+                smb1.setReceivedLength(size);
+            }
+            resp.decode(buffer, 4);
+
             if (resp.getCommand() == ServerMessageBlock.SMB_COM_READ_ANDX
                     && (errorCode == 0 || errorCode == NtStatus.NT_STATUS_BUFFER_OVERFLOW)) {
                 // overflow indicator normal for pipe
                 final SmbComReadAndXResponse r = (SmbComReadAndXResponse) resp;
-                int off = SMB1_HEADER_LENGTH;
-                /* WordCount thru dataOffset always 27 */
-                readFully(buffer, 4 + off, 27);
-                off += 27;
-                resp.decode(buffer, 4);
-                /* EMC can send pad w/o data */
-                final int pad = r.getDataOffset() - off;
-                if (r.getByteCount() > 0 && pad > 0 && pad < 4) {
-                    readFully(buffer, 4 + off, pad);
-                }
-
                 if (r.getDataLength() > 0) {
-                    // not straight into the caller's array, which is the caller's again if it stops waiting meanwhile
-                    readFully(buffer, 4 + off, r.getDataLength());
-                    r.copyData(buffer, 4 + off);
+                    if (r.getDataOffset() < SMB1_HEADER_LENGTH || r.getDataOffset() + r.getDataLength() > size) {
+                        throw new IOException("Read reply data lies outside the message");
+                    }
+                    // nothing is copied once the caller has stopped waiting, as the array is the caller's again by then
+                    r.copyData(buffer, 4 + r.getDataOffset());
                 }
-            } else {
-                readFully(buffer, 4 + SMB1_HEADER_LENGTH, size - SMB1_HEADER_LENGTH);
-                resp.decode(buffer, 4);
             }
         } finally {
             getContext().getBufferCache().releaseBuffer(buffer);
@@ -1835,6 +1832,13 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
             }
             super.unregisterResponse(request, response);
         }
+    }
+
+    @Override
+    protected boolean isComplete(final Response response) {
+        // a transaction reads as received from its first part on
+        return super.isComplete(response)
+                && !(response instanceof final SmbComTransactionResponse transaction && transaction.hasMoreElements());
     }
 
     @Override
@@ -2092,7 +2096,10 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
         case NtStatus.NT_STATUS_BUFFER_OVERFLOW:
             break; /* normal for DCERPC named pipes */
         case NtStatus.NT_STATUS_MORE_PROCESSING_REQUIRED:
-            break; /* normal for NTLMSSP */
+            if (req instanceof SmbComSessionSetupAndX) {
+                return cont; /* normal for NTLMSSP, and the reply carries only a challenge */
+            }
+            break; /* what the DOS error code for more data maps to */
         default:
             if (log.isDebugEnabled()) {
                 log.debug("Error code: 0x" + Hexdump.toHexString(resp.getErrorCode(), 8) + " for " + req.getClass().getSimpleName());
@@ -2100,7 +2107,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
             throw new SmbException(resp.getErrorCode(), null);
         }
         if (resp.isVerifyFailed()) {
-            throw new SmbException("Signature verification failed.");
+            throw new SMBSignatureValidationException("Signature verification failed.");
         }
         return cont;
     }
@@ -2240,6 +2247,29 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
         return send(request, response, Collections.<RequestParam> emptySet());
     }
 
+    /**
+     * Whether the SMB1 reply to a request signed with the given key is held to its signature. It is where this client
+     * enforces signing by configuration, and where it asks for extended security and either the server requires signing,
+     * or signing is forced for the connection, as for IPC$, and the server offers it. A server that offers none signs
+     * nothing, with signing merely available neither does one, and Samba signs nothing for a session set up without
+     * extended security, even where it requires signing. The reply to the request that first brings the key to the
+     * connection is not held to it either.
+     */
+    private boolean isSmb1ReplySigned(final SMBSigningDigest requestDigest) throws SmbException {
+        if (requestDigest == null || requestDigest != this.digest) {
+            return false;
+        }
+        if (getContext().getConfig().isSigningEnforced()) {
+            return true;
+        }
+        // not by the capabilities: they are in an unauthenticated reply, while what is asked for is this client's doing
+        if ((getContext().getConfig().getFlags2() & SmbConstants.FLAGS2_EXTENDED_SECURITY_NEGOTIATION) == 0) {
+            return false;
+        }
+        final SmbNegotiationResponse nego = getNegotiateResponse();
+        return nego.isSigningRequired() || this.signingEnforced && nego.isSigningEnabled();
+    }
+
     <T extends CommonServerMessageBlockResponse> T send(final CommonServerMessageBlockRequest request, T response,
             final Set<RequestParam> params) throws SmbException {
         ensureConnected(); /* must negotiate before we can test flags2, useUnicode, etc */
@@ -2254,7 +2284,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
 
         if (response != null) {
             request.setResponse(response); /* needed by sign */
-            response.setDigest(request.getDigest());
+            response.setDigest(this.smb2 || isSmb1ReplySigned(request.getDigest()) ? request.getDigest() : null);
         }
 
         try {
@@ -2276,9 +2306,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
         } catch (final SmbException se) {
             throw se;
         } catch (final IOException ioe) {
-            if (this.smb2) {
-                checkSignaturesVerified(request, ioe);
-            }
+            checkSignaturesVerified(request, ioe);
             throw new SmbException(ioe.getMessage(), ioe);
         }
 

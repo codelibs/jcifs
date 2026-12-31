@@ -112,6 +112,8 @@ ln -sfn "msdfs:${DFS_TARGET_HOST}\\share"                              /srv/dfs/
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\users"                              /srv/dfs/link-extra
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\missing,${DFS_TARGET_HOST}\\share"  /srv/dfs/multi
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\missing"                            /srv/dfs/broken
+# Like "multi" in the other order: jcifs tries the last target first, so here the dead one.
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\share,${DFS_TARGET_HOST}\\missing"  /srv/dfs/failover
 # Links to another namespace root, which has a link of its own, and to the share
 # whose symbolic links the client resolves.
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs2"                               /srv/dfs/interlink
@@ -119,6 +121,8 @@ ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs"                                /srv/dfs/
 # The address DfsReconnectIT's relay listens on, which it also reaches the namespace by.
 ln -sfn "msdfs:127.0.0.1\\share"                                        /srv/dfs2/back
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\share"                              /srv/dfs2/link
+# As "failover", to another namespace root, where the request after the switch has to name the target that answered.
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs2,${DFS_TARGET_HOST}\\missing"   /srv/dfs/failoverroot
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\symlinks"                           /srv/dfs/symlinks
 
 testparm --suppress-prompt >/dev/null

@@ -294,6 +294,16 @@ public final class SmbSession {
         }
     }
 
+    /**
+     * The reply that completes a login has to have verified. The transport lets one through that did not when its status
+     * asks for more processing, as a reply in the middle of a login may.
+     */
+    private static void checkLoginReplyVerified(final SmbComSessionSetupAndXResponse response) throws SmbException {
+        if (response.verifyFailed) {
+            throw new SmbException("Signature verification failed.");
+        }
+    }
+
     void sessionSetup(final ServerMessageBlock andx, final ServerMessageBlock andxResponse) throws SmbException {
         synchronized (transport()) {
             NtlmContext nctx = null;
@@ -384,6 +394,7 @@ public final class SmbSession {
                         if (ex != null) {
                             throw ex;
                         }
+                        checkLoginReplyVerified(response);
 
                         uid = response.uid;
 
@@ -468,6 +479,10 @@ public final class SmbSession {
 
                             if (ex != null) {
                                 throw ex;
+                            }
+                            // NTLMSSP is established once the last message is made, so this is the reply to it
+                            if (nctx.isEstablished()) {
+                                checkLoginReplyVerified(response);
                             }
 
                             uid = response.uid;

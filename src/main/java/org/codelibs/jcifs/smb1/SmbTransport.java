@@ -606,10 +606,15 @@ public class SmbTransport extends Transport implements SmbConstants {
 
             /* Verification fails (w/ W2K3 server at least) if status is not 0. This
              * suggests MS doesn't compute the signature (correctly) for error responses
-             * (perhaps for DOS reasons).
+             * (perhaps for DOS reasons). Such a reply is verified all the same, and
+             * checkStatus() fails one that did not verify unless its status fails the
+             * call anyway.
              */
-            if (digest != null && resp.errorCode == 0) {
+            if (digest != null) {
+                // kept from one message of a transaction reply to the next
+                final boolean failedBefore = resp.verifyFailed;
                 digest.verify(BUF, 4, resp);
+                resp.verifyFailed |= failedBefore;
             }
 
             if (LogStream.level >= 4) {
@@ -663,7 +668,10 @@ public class SmbTransport extends Transport implements SmbConstants {
         case 0x80000005: /* STATUS_BUFFER_OVERFLOW */
             break; /* normal for DCERPC named pipes */
         case NtStatus.NT_STATUS_MORE_PROCESSING_REQUIRED:
-            break; /* normal for NTLMSSP */
+            if (req instanceof SmbComSessionSetupAndX) {
+                return; /* normal for NTLMSSP, and the reply carries only a challenge */
+            }
+            break; /* what the DOS error code for more data maps to */
         default:
             throw new SmbException(resp.errorCode, null);
         }
@@ -679,6 +687,9 @@ public class SmbTransport extends Transport implements SmbConstants {
         request.flags2 |= flags2;
         request.useUnicode = useUnicode;
         request.response = response; /* needed by sign */
+        if (response != null) {
+            response.verifyFailed = false; // a response sent again starts over
+        }
         if (request.digest == null) {
             request.digest = digest; /* for sign called in encode */
         }

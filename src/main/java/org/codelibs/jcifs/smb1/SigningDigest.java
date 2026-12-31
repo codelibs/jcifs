@@ -189,8 +189,10 @@ public class SigningDigest implements SmbConstants {
         ServerMessageBlock.writeInt4(response.signSeq, sequence, 0);
         update(sequence, 0, sequence.length);
         index += 8;
-        if (response.command == ServerMessageBlock.SMB_COM_READ_ANDX) {
+        if (response.command == ServerMessageBlock.SMB_COM_READ_ANDX && (response.errorCode == 0 || response.errorCode == 0x80000005)) {
             /* SmbComReadAndXResponse reads directly from the stream into separate byte[] b.
+             * Any other reply is whole in the buffer, while the response may still hold the
+             * data length of the reply before it.
              */
             final SmbComReadAndXResponse raxr = (SmbComReadAndXResponse) response;
             final int length = response.length - raxr.dataLength;

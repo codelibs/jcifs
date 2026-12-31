@@ -3,6 +3,9 @@ package org.codelibs.jcifs.smb.util.transport;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -10,17 +13,25 @@ import static org.mockito.Mockito.mock;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.Duration;
 import java.util.Collections;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.stream.Stream;
 
+import org.codelibs.jcifs.smb.internal.smb1.com.SmbComBlankResponse;
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.RuntimeCIFSException;
 import org.codelibs.jcifs.smb.impl.RequestParam;
+import org.codelibs.jcifs.smb.internal.smb1.com.SmbComBlankResponse;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2EchoResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -296,6 +307,72 @@ class TransportTest {
         }
     }
 
+    /** A transport whose receiver has dealt with everything by the time the caller starts to wait. */
+    static class RacedTransport extends TestableTransport {
+        private final BlockingQueue<Object> wire = new LinkedBlockingQueue<>();
+        private final boolean replies;
+
+        RacedTransport(final boolean replies) {
+            this.replies = replies;
+        }
+
+        @Override
+        protected Long peekKey() throws IOException {
+            try {
+                final Object next = this.wire.take();
+                if (next instanceof IOException failure) {
+                    throw failure;
+                }
+                return (Long) next;
+            } catch (final InterruptedException e) {
+                throw new IOException(e);
+            }
+        }
+
+        @Override
+        protected void doSend(final Request request) {
+            if (this.replies) {
+                this.wire.add(this.response_map.keySet().iterator().next());
+            }
+            this.wire.add(new IOException("connection reset"));
+            // the receiver empties the map once it has failed
+            while (!this.response_map.isEmpty()) {
+                Thread.onSpinWait();
+            }
+        }
+    }
+
+    static Stream<Response> responses() {
+        final Configuration config = mock(Configuration.class);
+        return Stream.of(new SmbComBlankResponse(config), new Smb2EchoResponse(config));
+    }
+
+    @ParameterizedTest
+    @MethodSource("responses")
+    @Timeout(10)
+    @DisplayName("a connection lost before the caller waits is reported as a transport failure")
+    void lossBeforeTheWaitIsReported(final Response response) throws Exception {
+        final TestableTransport connection = new RacedTransport(false);
+        connection.connect(5000);
+
+        final TransportException error =
+                assertThrows(TransportException.class, () -> connection.sendrecv(mock(Request.class), response, Collections.emptySet()));
+
+        assertEquals("connection reset", error.getCause().getMessage());
+    }
+
+    @ParameterizedTest
+    @MethodSource("responses")
+    @Timeout(10)
+    @DisplayName("a reply that arrived stands when the connection is lost before the caller takes it")
+    void replyStandsWhenTheConnectionIsLostAfterIt(final Response response) throws Exception {
+        final TestableTransport connection = new RacedTransport(true);
+        connection.connect(5000);
+
+        assertSame(response, connection.sendrecv(mock(Request.class), response, Collections.emptySet()));
+        assertNull(response.getException());
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = { false, true })
     void interruptLeavesSharedTransportUsable(final boolean noTimeout) throws IOException {
@@ -323,5 +400,44 @@ class TransportTest {
         } finally {
             Thread.interrupted();
         }
+    }
+
+    @ParameterizedTest(name = "before the wait: {0}")
+    @ValueSource(booleans = { false, true })
+    @DisplayName("a reply that failed to decode fails the call without waiting out the timeout")
+    void replyThatFailedToDecodeFailsAtOnce(final boolean beforeTheWait) throws Exception {
+        // an SMB1 response records the failure and wakes the waiter, without being marked as in error
+        final SmbComBlankResponse response = new SmbComBlankResponse(mock(Configuration.class));
+        final IOException cause = new IOException("cannot decode");
+        final TestableTransport connection = new TestableTransport() {
+            @Override
+            protected int getResponseTimeout(final Request request) {
+                return 60_000;
+            }
+
+            @Override
+            protected void doSend(final Request request) {
+                if (beforeTheWait) {
+                    response.exception(cause);
+                    return;
+                }
+                final Thread receiver = new Thread(() -> {
+                    try {
+                        Thread.sleep(200);
+                    } catch (final InterruptedException e) {
+                        return;
+                    }
+                    response.exception(cause);
+                });
+                receiver.setDaemon(true);
+                receiver.start();
+            }
+        };
+        connection.setState(3);
+
+        final TransportException error = assertTimeoutPreemptively(Duration.ofSeconds(10), () -> assertThrows(TransportException.class,
+                () -> connection.sendrecv(mock(Request.class), response, Collections.emptySet())));
+
+        assertSame(cause, error.getCause());
     }
 }
