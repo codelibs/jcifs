@@ -574,6 +574,8 @@ class SmbTreeConnectionTest {
         when(session.getTransport()).thenReturn(transport);
         when(transport.isDisconnected()).thenReturn(false);
         when(transport.getRemoteHostName()).thenReturn("host");
+        when(tree.getShare()).thenReturn("share");
+        when(session.getTargetHost()).thenReturn("host");
         setTree(c, tree);
 
         SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://host/share/"));

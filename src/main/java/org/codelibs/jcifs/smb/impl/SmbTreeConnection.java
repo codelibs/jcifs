@@ -638,7 +638,7 @@ class SmbTreeConnection {
                         targetDomain = session.getTargetDomain();
                         // a referred tree may be on a further target of the link than the one the location names
                         final String server = referral != null ? referral.getServer() : host;
-                        if (!session.isFailed() && (referral == null && t.isInDomainDfs()
+                        if (!session.isFailed() && (referral == null && loc.getDfsReferral() == null && t.isInDomainDfs()
                                 || server != null && server.equalsIgnoreCase(session.getTargetHost()))) {
                             try (SmbTransportImpl trans = session.getTransport();
                                     SmbTreeImpl ct = connectTree(loc, host, t.getShare(), trans, t, null)) {
@@ -974,16 +974,27 @@ class SmbTreeConnection {
     }
 
     /*
-     * Whether a referral has moved the location off the share of a tree that was not itself referred, as when the
-     * connection it was referred to could not be made.
+     * Whether the tree is not one the location can be asked for on: a referred location needs the share of one of the
+     * targets of its link, an unreferred one on a tree that was not itself referred the share of its URL.
      */
     private boolean isElsewhere(final SmbResourceLocatorImpl loc) {
         final SmbTreeImpl t = getTreeInternal();
-        if (loc.getDfsReferral() == null || t == null || t.isInDomainDfs()) {
+        if (t == null) {
             return false;
         }
+        final DfsReferralData first = loc.getDfsReferral();
         try (SmbSessionImpl session = t.getSession()) {
-            return !isTreeOf(session, t, loc.getServerWithDfs(), loc.getShare());
+            if (first == null) {
+                return !t.isInDomainDfs() && loc.getShare() != null && !isTreeOf(session, t, loc.getServer(), loc.getShare());
+            }
+            DfsReferralData target = first;
+            do {
+                if (isTreeOf(session, t, target.getServer(), target.getShare())) {
+                    return false;
+                }
+                target = target.next();
+            } while (target != null && target != first);
+            return true;
         }
     }
 

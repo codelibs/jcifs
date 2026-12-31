@@ -121,6 +121,10 @@ ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs"                                /srv/dfs/
 # The address DfsReconnectIT's relay listens on, which it also reaches the namespace by.
 ln -sfn "msdfs:127.0.0.1\\share"                                        /srv/dfs2/back
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\share"                              /srv/dfs2/link
+# Links whose targets cannot be used: one refuses the test account, one names a server that does not exist, with a share
+# named like the root the link is on. Their names are as long as "interlink", the link that leads to that root.
+ln -sfn "msdfs:nohost.invalid\\dfs2"                                     /srv/dfs2/elsewhere
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\testuser2private"                   /srv/dfs2/forbidden
 # As "failover", to another namespace root, where the request after the switch has to name the target that answered.
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs2,${DFS_TARGET_HOST}\\missing"   /srv/dfs/failoverroot
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\symlinks"                           /srv/dfs/symlinks
