@@ -120,7 +120,7 @@ public class Smb2ReadResponse extends ServerMessageBlock2Response {
         if (this.dataLength + this.outputBufferOffset > this.outputBuffer.length) {
             throw new SMBProtocolDecodingException("Buffer to small for read response");
         }
-        System.arraycopy(buffer, dataStart, this.outputBuffer, this.outputBufferOffset, this.dataLength);
+        copyToCaller(buffer, dataStart, this.outputBuffer, this.outputBufferOffset, this.dataLength);
         bufferIndex = Math.max(bufferIndex, dataStart + this.dataLength);
         return bufferIndex - start;
     }

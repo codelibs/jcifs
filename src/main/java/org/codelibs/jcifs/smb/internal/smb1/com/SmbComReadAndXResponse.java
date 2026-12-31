@@ -105,6 +105,16 @@ public class SmbComReadAndXResponse extends AndXServerMessageBlock {
         return this.dataOffset;
     }
 
+    /**
+     * Puts the data of the reply into the caller's array, unless the caller has stopped waiting for it.
+     *
+     * @param buffer holds the data
+     * @param bufferIndex where it starts
+     */
+    public final void copyData(final byte[] buffer, final int bufferIndex) {
+        copyToCaller(buffer, bufferIndex, this.data, this.offset, this.dataLength);
+    }
+
     @Override
     protected int writeParameterWordsWireFormat(final byte[] dst, final int dstIndex) {
         return 0;

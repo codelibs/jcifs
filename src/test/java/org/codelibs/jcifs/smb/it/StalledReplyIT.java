@@ -195,6 +195,25 @@ class StalledReplyIT extends AbstractSmbIT {
     }
 
     /**
+     * A caller has its array back once read() has thrown, and may use it for something else straight away, while the
+     * rest of the reply is still on its way.
+     */
+    @Test
+    @DisplayName("an interrupted read writes nothing into the caller's array once it has thrown")
+    void interruptedReadLeavesTheArrayAlone() throws Exception {
+        try (TcpRelay relay = TcpRelay.to(server().host(), server().port())) {
+            final CIFSContext context = contextWithResponseTimeout(LONG_RESPONSE_TIMEOUT_MILLIS);
+            final String url = relayedUrl(relay, "abandoned-read.bin");
+            try (SmbRandomAccessFile file = new SmbRandomAccessFile(new SmbFile(url, context), "rw")) {
+                file.write(abandonedReadContent());
+                assertAbandonedReadLeavesTheArrayAlone(relay, file, () -> new SmbFile(url, context).length());
+            } finally {
+                deleteQuietly(new SmbFile(url, context));
+            }
+        }
+    }
+
+    /**
      * Interrupts a read whose reply is held back, then uses another file on the same connection once the reply has
      * been let through.
      */
