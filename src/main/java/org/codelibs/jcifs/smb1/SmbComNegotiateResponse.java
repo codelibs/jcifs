@@ -62,7 +62,8 @@ class SmbComNegotiateResponse extends ServerMessageBlock {
         bufferIndex += 2;
         server.maxNumberVcs = readInt2(buffer, bufferIndex);
         bufferIndex += 2;
-        server.maxBufferSize = readInt4(buffer, bufferIndex);
+        // unsigned on the wire: 2 GiB or more must not turn into a negative limit
+        server.maxBufferSize = (int) Math.min(readInt4(buffer, bufferIndex) & 0xFFFFFFFFL, Integer.MAX_VALUE);
         bufferIndex += 4;
         server.maxRawSize = readInt4(buffer, bufferIndex);
         bufferIndex += 4;
