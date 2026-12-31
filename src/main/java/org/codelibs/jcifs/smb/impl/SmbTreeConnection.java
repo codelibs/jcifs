@@ -821,6 +821,14 @@ class SmbTreeConnection {
                     log.trace("Not in DFS");
                     return loc;
                 }
+                if (isOnReferredShare(loc, session, t)) {
+                    // the location is already on this tree: the referrals recorded on it are keyed by the paths of
+                    // others, and applying one would cut a link's length off a path that does not contain the link
+                    if (rpath != null && request != null && loc.getDfsReferral() != null) {
+                        request.setPath(loc.handleDFSReferral(loc.getDfsReferral(), rpath));
+                    }
+                    return loc;
+                }
                 // need to adjust request path
                 DfsReferralData dr = t.getTreeReferral(rpath);
                 if (dr == null && loc.getDfsReferral() != null && loc.getDfsReferral().getLink() != null) {
@@ -880,9 +888,8 @@ class SmbTreeConnection {
                 return loc;
             } else {
                 // a request that names no path works on an open file or search, which has no referral of its own
-                if (!t.isInDomainDfs() || request != null && request.getPath() == null || isOnReferredShare(loc, session, t)
-                        || (request instanceof NtTransQuerySecurityDesc) || (request instanceof SmbComClose)
-                        || (request instanceof SmbComFindClose2)) {
+                if (!t.isInDomainDfs() || request != null && request.getPath() == null || (request instanceof NtTransQuerySecurityDesc)
+                        || (request instanceof SmbComClose) || (request instanceof SmbComFindClose2)) {
                     log.trace("Not in DFS");
                     return loc;
                 }
@@ -896,9 +903,9 @@ class SmbTreeConnection {
     }
 
     /*
-     * A tree reached through a referral serves what was referred to it without another one. The files listed there
-     * carry the referral of their directory, but no referral is found again for the target's own paths. A target share
-     * that is in DFS itself may still refer them on.
+     * Whether the location is on the server and share the tree was referred to, so that it needs no further referral.
+     * The files listed there carry the referral of their directory. A share that is in DFS itself may still refer
+     * them on.
      */
     private static boolean isOnReferredShare(final SmbResourceLocatorImpl loc, final SmbSessionImpl session, final SmbTreeImpl t) {
         final String server = loc.getServerWithDfs();
