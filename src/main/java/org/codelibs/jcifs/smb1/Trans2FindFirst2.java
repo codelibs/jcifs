@@ -49,8 +49,10 @@ class Trans2FindFirst2 extends SmbComTransaction {
     static final int SMB_FILE_NAMES_INFO = 0x103;
     static final int SMB_FILE_BOTH_DIRECTORY_INFO = 0x104;
 
-    static final int LIST_SIZE = Config.getInt("jcifs.client.listSize", DEFAULT_LIST_SIZE);
-    static final int LIST_COUNT = Config.getInt("jcifs.client.listCount", DEFAULT_LIST_COUNT);
+    // the data shares the receive buffer with the reply parameters, and both counts go on the wire in 16 bits
+    static final int LIST_SIZE =
+            Math.min(Config.getInt("jcifs.client.listSize", DEFAULT_LIST_SIZE), SmbComTransaction.TRANSACTION_BUF_SIZE - 512);
+    static final int LIST_COUNT = Math.min(Config.getInt("jcifs.client.listCount", DEFAULT_LIST_COUNT), 0xFFFF);
 
     Trans2FindFirst2(final String filename, final String wildcard, final int searchAttributes) {
         if (filename.equals("\\")) {

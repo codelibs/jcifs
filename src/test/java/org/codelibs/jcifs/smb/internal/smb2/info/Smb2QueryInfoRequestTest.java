@@ -1,5 +1,6 @@
 package org.codelibs.jcifs.smb.internal.smb2.info;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -596,5 +597,19 @@ class Smb2QueryInfoRequestTest {
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
+    }
+
+    @Test
+    @DisplayName("a list size above 64 KiB asks for no more than one credit covers")
+    void outputBufferStaysWithinOneCredit() {
+        when(mockConfig.getMaximumBufferSize()).thenReturn(0x101000);
+        when(mockConfig.getListSize()).thenReturn(1048576);
+        request = new Smb2QueryInfoRequest(mockConfig);
+        final byte[] buffer = new byte[1024];
+        request.writeBytesWireFormat(buffer, 0);
+
+        // OutputBufferLength is at offset 4 of the request structure
+        final int length = SMBUtil.readInt4(buffer, 4);
+        assertTrue(length > 0 && length <= 65536, "asked for " + length + " bytes");
     }
 }

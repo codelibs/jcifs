@@ -35,8 +35,10 @@ import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.lang.reflect.Field;
 import java.net.Socket;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.codelibs.jcifs.smb.Address;
@@ -51,6 +53,7 @@ import org.codelibs.jcifs.smb.internal.SMBSigningDigest;
 import org.codelibs.jcifs.smb.internal.SmbNegotiationResponse;
 import org.codelibs.jcifs.smb.internal.smb1.com.ServerData;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComNegotiateResponse;
+import org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndXResponse;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2Constants;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2EncryptionContext;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2ReadResponse;
@@ -163,6 +166,8 @@ class SmbTransportImplTest {
 
         assertInstanceOf(TransportException.class, thrown.getCause());
         verify(spied).disconnect(true);
+        // whatever the receiver still has of it must not be written into an array of the caller
+        assertEquals(Boolean.TRUE, getField(response, "abandoned"));
     }
 
     @Test
@@ -591,5 +596,66 @@ class SmbTransportImplTest {
         assertEquals(size, response.getDataLength());
         assertEquals(42, read[size - 1]);
         assertEquals(cfg.getMaximumBufferSize(), ctx.getBufferCache().getBuffer().length);
+    }
+
+    @Test
+    @DisplayName("an SMB2 reply the connection ends in the middle of is not taken for the whole of it")
+    void cutOffSmb2ReplyIsAnError() throws Exception {
+        setField(transport, "negotiated", mock(SmbNegotiationResponse.class));
+        when(cfg.getMaximumBufferSize()).thenReturn(0x10000);
+        when(ctx.getBufferCache()).thenReturn(new BufferCacheImpl(1, 0x10000));
+        setField(transport, "smb2", true);
+        final byte[] frame = new byte[4 + Smb2ReadResponse.OVERHEAD + 100];
+        Encdec.enc_uint32be(frame.length - 4, frame, 0);
+        frame[4] = (byte) 0xFE;
+        frame[5] = 'S';
+        frame[6] = 'M';
+        frame[7] = 'B';
+        SMBUtil.writeInt2(64, frame, 8);
+        SMBUtil.writeInt2(8, frame, 16);
+        SMBUtil.writeInt4(1, frame, 20);
+        SMBUtil.writeInt2(17, frame, 68);
+        frame[70] = Smb2ReadResponse.OVERHEAD;
+        SMBUtil.writeInt4(100, frame, 72);
+        setField(transport, "in", new ByteArrayInputStream(Arrays.copyOf(frame, frame.length - 50)));
+        final Smb2ReadResponse response = new Smb2ReadResponse(cfg, new byte[100], 0);
+        assertEquals(0L, transport.peekKey());
+
+        assertThrows(EOFException.class, () -> transport.doRecv(response));
+    }
+
+    @Test
+    @DisplayName("an SMB1 read the connection ends in the middle of is not reported as read")
+    void cutOffSmb1ReadIsAnError() throws Exception {
+        setField(transport, "negotiated", mock(SmbNegotiationResponse.class));
+        when(cfg.getMaximumBufferSize()).thenReturn(0x10000);
+        when(ctx.getBufferCache()).thenReturn(new BufferCacheImpl(1, 0x10000));
+        final byte[] frame = smb1ReadReply(100);
+        setField(transport, "in", new ByteArrayInputStream(Arrays.copyOf(frame, frame.length - 50)));
+        final byte[] read = new byte[100];
+        final SmbComReadAndXResponse response = new SmbComReadAndXResponse(cfg, read, 0);
+        response.setCommand(frame[8]);
+        transport.peekKey();
+
+        assertThrows(EOFException.class, () -> transport.doRecv(response));
+        assertArrayEquals(new byte[100], read);
+    }
+
+    /** A successful READ_ANDX reply with its session header, carrying the given number of bytes. */
+    private static byte[] smb1ReadReply(final int length) {
+        final int data = SmbConstants.SMB1_HEADER_LENGTH + 27;
+        final byte[] frame = new byte[4 + data + length];
+        Encdec.enc_uint32be(frame.length - 4, frame, 0);
+        frame[4] = (byte) 0xFF;
+        frame[5] = 'S';
+        frame[6] = 'M';
+        frame[7] = 'B';
+        frame[8] = 0x2E;
+        frame[36] = 12; // word count
+        frame[37] = (byte) 0xFF; // no further command
+        SMBUtil.writeInt2(length, frame, 47);
+        SMBUtil.writeInt2(data, frame, 49);
+        SMBUtil.writeInt2(length, frame, 61); // byte count
+        return frame;
     }
 }

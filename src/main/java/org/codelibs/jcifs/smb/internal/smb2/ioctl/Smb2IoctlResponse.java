@@ -219,7 +219,7 @@ public class Smb2IoctlResponse extends ServerMessageBlock2Response {
             if (outputCount > this.outputBuffer.length) {
                 throw new SMBProtocolDecodingException("Output length exceeds buffer size");
             }
-            System.arraycopy(buffer, outputOffset, this.outputBuffer, 0, outputCount);
+            copyToCaller(buffer, outputOffset, this.outputBuffer, 0, outputCount);
         } else if (this.outputData != null) {
             this.outputData.decode(buffer, outputOffset, outputCount);
         }

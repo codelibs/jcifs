@@ -83,8 +83,9 @@ public class Trans2FindFirst2 extends SmbComTransaction {
 
         this.totalDataCount = 0;
         this.maxParameterCount = 10;
-        this.maxItems = batchCount;
-        this.maxDataCount = batchSize;
+        // both counts go on the wire in 16 bits
+        this.maxItems = Math.min(batchCount, 0xFFFF);
+        this.maxDataCount = Math.min(batchSize, 0xFFFF);
         this.maxSetupCount = 0;
     }
 

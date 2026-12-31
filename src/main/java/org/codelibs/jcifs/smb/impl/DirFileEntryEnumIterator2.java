@@ -114,7 +114,7 @@ public class DirFileEntryEnumIterator2 extends DirFileEntryEnumIteratorBase {
         }
         this.fileId = createResp.getFileId();
         this.response = query.getResponse();
-        final FileEntry n = advance(false);
+        final FileEntry n = advance();
         if (n == null) {
             doClose();
         }

@@ -41,6 +41,13 @@ public interface Response extends Message {
     void clearReceived();
 
     /**
+     * Tells the response that its caller has stopped waiting for it. The receiver may still be reading it, so once this
+     * returns the response must not write into anything the caller handed in to be filled.
+     */
+    default void abandon() {
+    }
+
+    /**
      * Gets the number of credits granted by the server.
      *
      * @return number of credits granted by the server

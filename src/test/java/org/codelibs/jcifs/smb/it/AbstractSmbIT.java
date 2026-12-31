@@ -15,6 +15,11 @@
  */
 package org.codelibs.jcifs.smb.it;
 
+import org.codelibs.jcifs.smb.it.env.TcpRelay;
+import org.codelibs.jcifs.smb.impl.SmbRandomAccessFile;
+import java.util.Random;
+import java.util.Arrays;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
@@ -150,6 +155,81 @@ public abstract class AbstractSmbIT {
         worker.join(TimeUnit.SECONDS.toMillis(5));
         assertFalse(worker.isAlive(), "the thread was still waiting after it was interrupted");
         assertNotNull(failure.get(), "the interrupted request should have failed");
+    }
+
+    /** The size of the read {@link #assertAbandonedReadLeavesTheArrayAlone} makes; its file is at least this long. */
+    protected static final int ABANDONED_READ_BYTES = 60_000;
+
+    /**
+     * @return what the file of {@link #assertAbandonedReadLeavesTheArrayAlone} should hold
+     */
+    protected static byte[] abandonedReadContent() {
+        final byte[] content = new byte[ABANDONED_READ_BYTES];
+        new Random(42).nextBytes(content);
+        return content;
+    }
+
+    /**
+     * Waits until the client has started on a reply, which is where a relay that
+     * {@link TcpRelay#holdRepliesAfter(int) holds it part way} leaves it.
+     *
+     * @throws InterruptedException if interrupted while waiting
+     */
+    protected static void awaitReplyBeingRead() throws InterruptedException {
+        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            if (Thread.getAllStackTraces()
+                    .values()
+                    .stream()
+                    .anyMatch(stack -> Arrays.stream(stack).anyMatch(frame -> frame.getMethodName().startsWith("doRecvSMB")))) {
+                return;
+            }
+            Thread.sleep(10);
+        }
+        throw new AssertionError("the client never started reading the reply");
+    }
+
+    /**
+     * Interrupts a read while its reply is arriving, takes the array back for something else, lets the rest of the reply
+     * through and requires the array to be as the caller left it.
+     *
+     * @param relay the relay the file was opened through
+     * @param file an open file holding {@link #abandonedReadContent()}
+     * @param laterRequest a request on the same connection, answered after the abandoned read
+     * @throws Exception if the test could not be run
+     */
+    protected static void assertAbandonedReadLeavesTheArrayAlone(final TcpRelay relay, final SmbRandomAccessFile file,
+            final Callable<?> laterRequest) throws Exception {
+        final byte[] buffer = new byte[ABANDONED_READ_BYTES];
+        file.seek(0);
+        relay.holdRepliesAfter(1000);
+        final AtomicReference<Throwable> failure = new AtomicReference<>();
+        final Thread worker = new Thread(() -> {
+            try {
+                file.read(buffer);
+            } catch (final Throwable t) {
+                failure.set(t);
+            }
+        }, "abandoned-read");
+        worker.setDaemon(true);
+        worker.start();
+        awaitReplyBeingRead();
+        worker.interrupt();
+        worker.join(TimeUnit.SECONDS.toMillis(5));
+        assertFalse(worker.isAlive(), "the thread was still waiting after it was interrupted");
+        assertNotNull(failure.get(), "the interrupted read should have failed");
+
+        Arrays.fill(buffer, (byte) 'z');
+        relay.releaseReplies();
+        laterRequest.call();
+
+        final byte[] expected = new byte[ABANDONED_READ_BYTES];
+        Arrays.fill(expected, (byte) 'z');
+        assertArrayEquals(expected, buffer, "the read wrote into the array after it had thrown");
+
+        file.seek(0);
+        file.readFully(buffer);
+        assertArrayEquals(abandonedReadContent(), buffer, "a read after the abandoned one");
     }
 
     /**

@@ -355,4 +355,18 @@ class Smb2QueryDirectoryRequestTest {
 
         assertEquals(combinedFlags, buffer[Smb2Constants.SMB2_HEADER_LENGTH + 3]);
     }
+
+    @Test
+    @DisplayName("a list size above 64 KiB asks for no more than one credit covers")
+    void outputBufferStaysWithinOneCredit() {
+        when(mockConfig.getMaximumBufferSize()).thenReturn(0x101000);
+        when(mockConfig.getListSize()).thenReturn(1048576);
+        request = new Smb2QueryDirectoryRequest(mockConfig);
+        final byte[] buffer = new byte[1024];
+        request.writeBytesWireFormat(buffer, 0);
+
+        // OutputBufferLength is at offset 28 of the request structure
+        final int length = org.codelibs.jcifs.smb.internal.util.SMBUtil.readInt4(buffer, 28);
+        assertTrue(length > 0 && length <= 65536, "asked for " + length + " bytes");
+    }
 }

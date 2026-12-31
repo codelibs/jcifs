@@ -15,6 +15,7 @@
  */
 package org.codelibs.jcifs.smb.it;
 
+import java.util.Properties;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -162,6 +163,24 @@ class ChangeNotifyIT extends AbstractSmbIT {
                 return null;
             });
             assertFalse(events.isEmpty(), "the open should have survived the cancel and still report changes");
+        }
+    }
+
+    @Test
+    @DisplayName("a watch reports changes with a notify buffer above 64 KiB")
+    void watchWithLargeNotifyBuffer() throws Exception {
+        final Properties props = new Properties();
+        props.setProperty("jcifs.client.notify_buf_size", "1048576");
+        final CIFSContext context = server().context(props);
+        this.workDir = createWorkDir(context, server().share());
+
+        try (SmbWatchHandle handle = this.workDir.watch(FileNotifyInformation.FILE_NOTIFY_CHANGE_FILE_NAME, false)) {
+            final List<FileNotifyInformation> events = watchWhile(handle, () -> {
+                writeFile(this.workDir, "created.txt", "payload");
+                return null;
+            });
+            assertFalse(events.isEmpty(), "the watcher should have been told about the new file");
+            assertEquals("created.txt", events.get(0).getFileName());
         }
     }
 }
