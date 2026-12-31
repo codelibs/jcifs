@@ -92,8 +92,8 @@ public interface Configuration {
      *
      * <p>
      * Samba uppercases it, Windows does not. When unset, it is uppercased unless the server's NTLM challenge carries a
-     * Windows build number. Set it where that is the wrong guess, such as for a Samba server that forwards logons to
-     * Windows.
+     * Windows build number. Set it where that is the wrong guess: {@code false} for a Samba server that forwards logons to
+     * Windows, {@code true} for a Windows server in a domain that Samba controls.
      * </p>
      *
      * Property {@code jcifs.client.uppercaseFinalSigma} (boolean, unset by default)

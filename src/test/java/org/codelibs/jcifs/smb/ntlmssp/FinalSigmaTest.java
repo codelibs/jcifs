@@ -75,6 +75,7 @@ class FinalSigmaTest {
     @Test
     void theSettingIsUnsetByDefault() throws Exception {
         assertNull(context(null).getConfig().getUppercaseFinalSigma());
+        assertNull(context("").getConfig().getUppercaseFinalSigma());
         assertEquals(Boolean.TRUE, context("true").getConfig().getUppercaseFinalSigma());
         assertEquals(Boolean.FALSE, context("false").getConfig().getUppercaseFinalSigma());
     }
