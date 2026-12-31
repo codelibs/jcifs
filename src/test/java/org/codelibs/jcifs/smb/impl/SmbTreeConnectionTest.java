@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -23,21 +25,26 @@ import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.List;
 
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.CIFSException;
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.Credentials;
+import org.codelibs.jcifs.smb.DfsReferralData;
 import org.codelibs.jcifs.smb.DfsResolver;
 import org.codelibs.jcifs.smb.RuntimeCIFSException;
 import org.codelibs.jcifs.smb.SmbResourceLocator;
+import org.codelibs.jcifs.smb.SmbTransportPool;
 import org.codelibs.jcifs.smb.SmbTreeHandle;
 import org.codelibs.jcifs.smb.internal.CommonServerMessageBlockRequest;
 import org.codelibs.jcifs.smb.internal.CommonServerMessageBlockResponse;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComClose;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComNTCreateAndX;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndX;
+import org.codelibs.jcifs.smb.internal.smb2.create.Smb2CreateRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -286,6 +293,130 @@ class SmbTreeConnectionTest {
         final SmbTreeConnection c = referredConnection(loc, "share", "elsewhere");
 
         assertThrows(CIFSException.class, () -> c.ensureDFSResolved(loc, pathRequest()));
+    }
+
+    @Test
+    @DisplayName("send gives a share in DFS a path naming the server the location was referred to")
+    void send_namesTheReferredServerInTheFullPath() throws Exception {
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/file"));
+        final DfsReferralData referral = mock(DfsReferralData.class);
+        when(referral.getServer()).thenReturn("other");
+        when(referral.getShare()).thenReturn("share");
+        when(referral.getPath()).thenReturn("");
+        loc.handleDFSReferral(referral, null);
+        final SmbTreeConnection c = referredConnection(loc, "share", "other");
+        final SmbComNTCreateAndX request = pathRequest();
+
+        c.send(loc, request, null, EnumSet.noneOf(RequestParam.class));
+
+        verify(request).setFullUNCPath(null, null, "\\other\\share\\file");
+    }
+
+    @Test
+    @DisplayName("a link to a share of the same name on another server moves the connection there")
+    void ensureDFSResolved_linkToTheSameShareNameOfAnotherServer_switchesTree() throws Exception {
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/link/file"));
+        final SmbTreeConnection c = namespaceConnection(loc);
+        final DfsReferralData referral = linkReferral("other", "share");
+        when(dfsResolver.resolve(ctx, "server", "share", "\\link\\file")).thenReturn(referral);
+        doReturn(mock(SmbTreeHandleImpl.class)).when(c).connectHost(loc, "server", referral);
+
+        c.ensureDFSResolved(loc, pathRequest());
+
+        verify(c).connectHost(loc, "server", referral);
+    }
+
+    @Test
+    @DisplayName("a link to the share the connection is on keeps the connection")
+    void ensureDFSResolved_linkToTheSameShareOfTheSameServer_keepsTree() throws Exception {
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/link/file"));
+        final SmbTreeConnection c = namespaceConnection(loc);
+        final DfsReferralData referral = linkReferral("SERVER", "Share");
+        when(dfsResolver.resolve(ctx, "server", "share", "\\link\\file")).thenReturn(referral);
+
+        c.ensureDFSResolved(loc, pathRequest());
+
+        verify(c, never()).connectHost(any(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("connectHost does not take the current session for a referral to another server")
+    void connectHost_referralToTheSameShareNameOfAnotherServer_opensThatServer() throws Exception {
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/file"));
+        final SmbTreeConnection c = newConn();
+        final SmbTreeImpl tree = mock(SmbTreeImpl.class);
+        when(tree.acquire()).thenReturn(tree);
+        when(tree.acquire(false)).thenReturn(tree);
+        when(tree.getShare()).thenReturn("share");
+        final SmbSessionImpl session = mock(SmbSessionImpl.class);
+        when(session.getTargetHost()).thenReturn("server");
+        when(session.getTransport()).thenReturn(mock(SmbTransportImpl.class));
+        when(tree.getSession()).thenReturn(session);
+        setTree(c, tree);
+        final DfsReferralData referral = linkReferral("other", "share");
+        final SmbTransportPool pool = mock(SmbTransportPool.class);
+        when(ctx.getTransportPool()).thenReturn(pool);
+        when(pool.getSmbTransport(eq(ctx), eq("other"), anyInt(), anyBoolean(), anyBoolean())).thenThrow(new SmbException("unreachable"));
+
+        final SmbException e = assertThrows(SmbException.class, () -> c.connectHost(loc, "server", referral));
+        assertEquals("unreachable", e.getMessage());
+    }
+
+    @Test
+    @DisplayName("send repeats a request with the path on the share a referral had moved it to")
+    void send_retryKeepsThePathOfTheReferredShare() throws Exception {
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/link/file"));
+        final SmbTreeConnection c = spy(newConn());
+        final SmbTreeImpl tree = mock(SmbTreeImpl.class);
+        when(tree.acquire(false)).thenReturn(tree);
+        setTree(c, tree);
+        final Smb2CreateRequest request = new Smb2CreateRequest(config, "\\link\\file");
+        final DfsReferralData referral = linkReferral("other", "target");
+        final List<String> sent = new ArrayList<>();
+        doReturn(loc).when(c).ensureDFSResolved(loc, request);
+        doAnswer(invocation -> mock(SmbTreeHandleImpl.class)).when(c).connectWrapException(loc);
+        when(tree.send(eq(request), any(), anySet())).thenAnswer(invocation -> {
+            sent.add(request.getPath() + " " + request.getFullUNCPath());
+            if (sent.size() == 1) {
+                // what resolving the link does before the request goes out
+                request.setPath(loc.handleDFSReferral(referral, request.getPath()));
+                throw new SmbException("transport error", new org.codelibs.jcifs.smb.util.transport.TransportException());
+            }
+            return null;
+        });
+
+        c.send(loc, request, null, EnumSet.noneOf(RequestParam.class));
+
+        assertEquals(List.of("\\link\\file \\server\\share\\link\\file", "\\file \\other\\target\\file"), sent);
+    }
+
+    /** A connection to the share "share" of "server", which is in DFS itself. */
+    private SmbTreeConnection namespaceConnection(final SmbResourceLocatorImpl loc) throws Exception {
+        final SmbTreeConnection c = spy(newConn());
+        final SmbTreeImpl tree = mock(SmbTreeImpl.class);
+        when(tree.acquire()).thenReturn(tree);
+        when(tree.acquire(false)).thenReturn(tree);
+        when(tree.isPossiblyDfs()).thenReturn(true);
+        when(tree.getShare()).thenReturn("share");
+        setTree(c, tree);
+        final SmbTreeHandleImpl handle = mock(SmbTreeHandleImpl.class);
+        final SmbSessionImpl session = mock(SmbSessionImpl.class);
+        when(handle.getSession()).thenReturn(session);
+        when(session.getTargetHost()).thenReturn("server");
+        when(session.getTransport()).thenReturn(mock(SmbTransportImpl.class));
+        doReturn(handle).when(c).connectWrapException(loc);
+        return c;
+    }
+
+    /** A referral that takes "\\link" off a path and leads to the given server and share. */
+    private static DfsReferralData linkReferral(final String server, final String share) {
+        final DfsReferralData referral = mock(DfsReferralData.class);
+        when(referral.getServer()).thenReturn(server);
+        when(referral.getShare()).thenReturn(share);
+        when(referral.getPath()).thenReturn("");
+        when(referral.getPathConsumed()).thenReturn("\\link".length());
+        when(referral.next()).thenReturn(referral);
+        return referral;
     }
 
     /** A connection whose tree was reached through a DFS referral to the given share and server. */

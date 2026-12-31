@@ -8,7 +8,7 @@ set -eu
 PASSWORD="${SMB_TEST_PASSWORD:-Public-Fixture-Not-A-Secret-1!}"
 DFS_TARGET_HOST="${SMB_DFS_TARGET_HOST:-localhost}"
 
-for share in share share-encrypted dfs public users testuser1private testuser2private symlinks; do
+for share in share share-encrypted dfs dfs2 public users testuser1private testuser2private symlinks; do
     mkdir -p "/srv/${share}"
     chmod 0777 "/srv/${share}"
 done
@@ -112,6 +112,11 @@ ln -sfn "msdfs:${DFS_TARGET_HOST}\\share"                              /srv/dfs/
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\users"                              /srv/dfs/link-extra
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\missing,${DFS_TARGET_HOST}\\share"  /srv/dfs/multi
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\missing"                            /srv/dfs/broken
+# Links to another namespace root, which has a link of its own, and to the share
+# whose symbolic links the client resolves.
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs2"                               /srv/dfs/interlink
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\share"                              /srv/dfs2/link
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\symlinks"                           /srv/dfs/symlinks
 
 testparm --suppress-prompt >/dev/null
 
