@@ -455,6 +455,9 @@ public class SmbRandomAccessFile implements DataOutput, DataInput {
             ch = str.charAt(i);
             size += ch >= 0x0001 && ch <= 0x007F ? 1 : ch > 0x07FF ? 3 : 2;
         }
+        if (size > 0xFFFF) {
+            throw new SmbException("String too long for writeUTF: " + size + " bytes");
+        }
         dst = new byte[size];
         writeShort(size);
         try {

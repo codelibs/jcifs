@@ -1,5 +1,6 @@
 package org.codelibs.jcifs.smb1;
 
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import org.junit.jupiter.api.DisplayName;
 import java.io.ByteArrayOutputStream;
@@ -361,5 +362,16 @@ class SmbRandomAccessFileTest {
         raf.writeUTF("a\u0000b");
 
         assertArrayEquals(new byte[] { 0, 4, 'a', (byte) 0xC0, (byte) 0x80, 'b' }, written.toByteArray());
+    }
+
+    @Test
+    @DisplayName("writeUTF(): a string too long for the 16-bit length is refused before anything is written")
+    void writeUtfRefusesAStringLongerThanItsLengthField() throws Exception {
+        final SmbRandomAccessFile raf = spy(smbRandomAccessFile);
+        doNothing().when(raf).write(any(byte[].class), anyInt(), anyInt());
+
+        assertThrows(SmbException.class, () -> raf.writeUTF("a".repeat(65536)));
+
+        verify(raf, never()).write(any(byte[].class), anyInt(), anyInt());
     }
 }

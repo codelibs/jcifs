@@ -667,4 +667,15 @@ public class SmbRandomAccessFileTest {
 
         assertArrayEquals(new byte[] { 0, 4, 'a', (byte) 0xC0, (byte) 0x80, 'b' }, written.toByteArray());
     }
+
+    @Test
+    @DisplayName("writeUTF(): a string too long for the 16-bit length is refused before anything is written")
+    void writeUtfRefusesAStringLongerThanItsLengthField() throws Exception {
+        final SmbRandomAccessFile raf = spy(newInstance("rw", false, true, false));
+        doNothing().when(raf).write(any(byte[].class), anyInt(), anyInt());
+
+        assertThrows(SmbException.class, () -> raf.writeUTF("a".repeat(65536)));
+
+        verify(raf, never()).write(any(byte[].class), anyInt(), anyInt());
+    }
 }
