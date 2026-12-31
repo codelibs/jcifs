@@ -109,6 +109,9 @@ public abstract class Transport implements Runnable, AutoCloseable {
     protected String name = "Transport" + id++;
     private volatile Thread thread;
     private volatile TransportException te;
+    /** The receiver that gave its connection up, and why. It stays the current one until another connection is made. */
+    private volatile Thread lostReceiver;
+    private volatile Exception lossCause;
     private final TransportConnector connector = new TransportConnector();
 
     /**
@@ -377,6 +380,11 @@ public abstract class Transport implements Runnable, AutoCloseable {
 
             curResp.setMid(k);
             this.response_map.put(k, curResp);
+            // the receiver may have failed before there was anything here for it to tell
+            final Thread lost = this.lostReceiver;
+            if (lost != null && lost == this.thread) {
+                curResp.exception(this.lossCause);
+            }
 
             final Request next = curReq.getNext();
             if (next == null) {
@@ -509,11 +517,6 @@ public abstract class Transport implements Runnable, AutoCloseable {
                         throw e;
                     }
                     if (key == null) {
-                        synchronized (this) {
-                            for (final Response response : this.response_map.values()) {
-                                response.error();
-                            }
-                        }
                         throw new IOException("end of stream");
                     }
 
@@ -539,6 +542,12 @@ public abstract class Transport implements Runnable, AutoCloseable {
                     log.debug("socket timeout in non peek state", ex);
                 } else {
                     log.debug("recv failed", ex);
+                }
+
+                // Session setup and tree connect wait for their replies while holding this transport, so they have to be
+                // told of the loss before it is locked to tear the connection down
+                if (!timeout) {
+                    failPending(ex);
                 }
 
                 synchronized (this) {
@@ -572,6 +581,17 @@ public abstract class Transport implements Runnable, AutoCloseable {
             }
         }
 
+    }
+
+    /** Fails what is waited for, and what will be, on the connection that the calling receiver served. */
+    private void failPending(final Exception cause) {
+        this.lossCause = cause;
+        this.lostReceiver = Thread.currentThread();
+        for (final Response response : this.response_map.values()) {
+            if (!isComplete(response)) {
+                response.exception(cause);
+            }
+        }
     }
 
     /**
