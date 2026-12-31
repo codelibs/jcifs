@@ -30,8 +30,8 @@ import org.junit.jupiter.params.provider.EnumSource;
  * <p>
  * Use this where the behaviour under test is expected to hold all the way down
  * to SMB 2.0.2; use {@link Smb3Matrix} where the feature only exists in SMB3.
- * SMB1 is deliberately absent: the integration suite negotiates SMB2 upwards,
- * and SMB1 is covered by the unit tests.
+ * SMB1 is deliberately absent: these tests are about what SMB2 and later do. The
+ * suite as a whole can be pinned to SMB1 with {@code JCIFS_IT_DIALECT}.
  * </p>
  */
 @Retention(RetentionPolicy.RUNTIME)

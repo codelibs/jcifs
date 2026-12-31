@@ -269,7 +269,7 @@ public final class SmbServerFixture {
      * {@code JCIFS_IT_DIALECT=SMB300} (or {@code -Djcifs.it.dialect=SMB300})
      * pins both ends of the negotiation range so that the whole suite runs on
      * one dialect. CI uses it as a matrix axis: the same tests are proved
-     * against SMB 2.0.2, 2.1, 3.0 and 3.1.1 rather than only against whatever
+     * against SMB1, 2.0.2, 2.1, 3.0 and 3.1.1 rather than only against whatever
      * the two ends happen to agree on.
      * </p>
      *
@@ -280,17 +280,11 @@ public final class SmbServerFixture {
         if (configured == null || configured.isBlank()) {
             return null;
         }
-        final DialectVersion dialect;
         try {
-            dialect = DialectVersion.valueOf(configured.trim().toUpperCase(Locale.ROOT));
+            return DialectVersion.valueOf(configured.trim().toUpperCase(Locale.ROOT));
         } catch (final IllegalArgumentException e) {
             throw new IllegalStateException("JCIFS_IT_DIALECT must name a DialectVersion, was: " + configured, e);
         }
-        if (!dialect.isSMB2()) {
-            throw new IllegalStateException("JCIFS_IT_DIALECT must name an SMB2 or SMB3 dialect, was: " + configured
-                    + ". The integration tests do not run over SMB1; the unit tests cover it instead.");
-        }
-        return dialect;
     }
 
     /**
