@@ -461,8 +461,8 @@ ends of the negotiation range and runs the same tests on one dialect:
 JCIFS_IT_DIALECT=SMB300 mvn verify
 ```
 
-CI does this as a matrix: SMB 3.0 on every pull request and the full range
-nightly against Windows, and SMB 2.0.2 through 3.1.1 against Samba. A test of a
+CI does this as a matrix: SMB 2.0.2, 3.0 and 3.0.2 on every pull request and the
+full range nightly against Windows, and SMB 2.0.2 through 3.1.1 against Samba. A test of a
 feature the pinned dialect cannot reach - encryption below SMB 3.0, say - carries
 `@RequiresDialect` and skips rather than failing; the skips are listed in the job
 summary.
