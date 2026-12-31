@@ -85,9 +85,10 @@ abstract class SmbComTransaction extends ServerMessageBlock implements Enumerati
 
     byte[] txn_buf;
 
-    // The count goes on the wire in 16 bits, so a larger configured buffer must not wrap around
+    // The count goes on the wire in 16 bits, and the reply has to fit the receive buffer with its parameters, so a larger
+    // configured buffer is held to what the default one gives
     static int defaultMaxDataCount(final int transactionBufferSize) {
-        return Math.min(transactionBufferSize - 512, 0xFFFF);
+        return Math.min(transactionBufferSize, TRANSACTION_BUF_SIZE) - 512;
     }
 
     SmbComTransaction() {

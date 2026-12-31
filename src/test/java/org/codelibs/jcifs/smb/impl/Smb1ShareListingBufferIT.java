@@ -48,8 +48,7 @@ import org.testcontainers.images.builder.Transferable;
  *
  * <p>
  * A listing uses it only when the RPC over {@code IPC$} fails, which it does not against Samba, so this sends the
- * transaction itself. The rest of the suite does not speak SMB1, so this class starts its own server from the same
- * image.
+ * transaction itself to a server started for SMB1.
  * </p>
  */
 @RequiresBackend(SmbBackend.SAMBA)
