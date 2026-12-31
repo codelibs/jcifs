@@ -1193,11 +1193,20 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
             }
             resp = super.sendrecv(curHead, resp, params);
 
-            if (!checkStatus(curHead, resp)) {
-                if (log.isDebugEnabled()) {
-                    log.debug("Breaking on error " + resp);
+            try {
+                if (!checkStatus(curHead, resp)) {
+                    if (log.isDebugEnabled()) {
+                        log.debug("Breaking on error " + resp);
+                    }
+                    break;
                 }
-                break;
+            } catch (final SmbSymlinkException | DfsReferral redirect) {
+                // The tree retries the same request at the target. Restore the unsent tail that
+                // split() detached, or a redirected CREATE loses its directory query or CLOSE.
+                if (curHead instanceof final ServerMessageBlock2 head && nextHead instanceof final ServerMessageBlock2 tail) {
+                    head.chain(tail);
+                }
+                throw redirect;
             }
 
             if (nextHead != null) {
