@@ -41,6 +41,7 @@ import org.codelibs.jcifs.smb.internal.dfs.DfsReferralDataInternal;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComClose;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComFindClose2;
 import org.codelibs.jcifs.smb.internal.smb1.trans.nt.NtTransQuerySecurityDesc;
+import org.codelibs.jcifs.smb.util.SmbUpcase;
 import org.codelibs.jcifs.smb.util.transport.TransportException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -621,7 +622,7 @@ class SmbTreeConnection {
                     log.debug("Tree is " + t);
                 }
 
-                if (loc.getShare() != null && loc.getShare().equalsIgnoreCase(t.getShare())) {
+                if (SmbUpcase.equalNames(loc.getShare(), t.getShare())) {
                     try (SmbSessionImpl session = t.getSession()) {
                         targetDomain = session.getTargetDomain();
                         if (!session.isFailed()) {
@@ -856,7 +857,7 @@ class SmbTreeConnection {
                     request.setPath(dunc);
                 }
 
-                if (!t.getShare().equalsIgnoreCase(dr.getShare())) {
+                if (!SmbUpcase.equalNames(t.getShare(), dr.getShare())) {
                     // this should only happen for standalone roots or if the DC/domain root lookup failed
                     IOException last;
                     final DfsReferralData start = dr;

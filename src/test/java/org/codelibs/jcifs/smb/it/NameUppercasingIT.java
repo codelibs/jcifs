@@ -18,8 +18,10 @@
 package org.codelibs.jcifs.smb.it;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.impl.SmbException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.it.env.RequiresBackend;
 import org.codelibs.jcifs.smb.it.env.SmbBackend;
@@ -55,5 +57,15 @@ class NameUppercasingIT extends AbstractSmbIT {
     @DisplayName("a share name with a sharp s connects")
     void shareNameConnects() {
         assertDoesNotThrow(() -> list(server().context(), "stra\u00dfe"));
+    }
+
+    @Test
+    @DisplayName("a share is not served by the connection of a name the server tells apart")
+    void lookAlikeShareNameIsNotReused() throws Exception {
+        final CIFSContext context = server().context();
+
+        // Java takes the long s for an S, the server does not: the first share does not exist
+        assertThrows(SmbException.class, () -> list(context, "u\u017fers"));
+        assertDoesNotThrow(() -> list(context, "users"));
     }
 }

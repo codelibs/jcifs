@@ -20,9 +20,12 @@ package org.codelibs.jcifs.smb.util;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
 
+import org.codelibs.jcifs.smb.impl.NtlmPasswordAuthenticator;
 import org.codelibs.jcifs.smb.impl.NtlmUtil;
 import org.codelibs.jcifs.smb1.NtlmPasswordAuthentication;
 import org.junit.jupiter.api.Test;
@@ -53,5 +56,21 @@ class SmbUpcaseTest {
         assertArrayEquals(NtlmUtil.nTOWFv2("domain", "WEI\u00df", "password"), NtlmUtil.nTOWFv2("domain", "wei\u00df", "password"));
         assertFalse(Arrays.equals(NtlmPasswordAuthentication.nTOWFv2("domain", "wei\u00df", "password"),
                 NtlmPasswordAuthentication.nTOWFv2("domain", "weiss", "password")));
+    }
+
+    @Test
+    void namesTheServerKeepsApartAreNotEqual() {
+        // equalsIgnoreCase takes each of these pairs for one name
+        assertFalse(SmbUpcase.equalNames("k\u0131l", "kil"));
+        assertFalse(SmbUpcase.equalNames("\u017fhare", "share"));
+        assertFalse(SmbUpcase.equalNames("\u00b5s", "\u03bcs"));
+        assertTrue(SmbUpcase.equalNames("Share", "sHARE"));
+        assertFalse(SmbUpcase.equalNames("share", null));
+    }
+
+    @Test
+    void credentialsFollowTheServer() {
+        assertNotEquals(new NtlmPasswordAuthenticator("domain", "kil", "pw"), new NtlmPasswordAuthenticator("domain", "k\u0131l", "pw"));
+        assertNotEquals(new NtlmPasswordAuthentication("domain", "kil", "pw"), new NtlmPasswordAuthentication("domain", "k\u0131l", "pw"));
     }
 }

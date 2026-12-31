@@ -123,7 +123,7 @@ class SmbTreeImpl implements SmbTreeInternal {
     }
 
     boolean matches(final String shr, final String servc) {
-        return this.share.equalsIgnoreCase(shr) && (servc == null || servc.startsWith("??") || this.service.equalsIgnoreCase(servc));
+        return SmbUpcase.equalNames(this.share, shr) && (servc == null || servc.startsWith("??") || this.service.equalsIgnoreCase(servc));
     }
 
     @Override

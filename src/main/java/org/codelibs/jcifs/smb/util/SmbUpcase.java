@@ -104,4 +104,16 @@ public final class SmbUpcase {
         }
         return new String(chars);
     }
+
+    /**
+     * Whether the server takes two names for the same one. {@link String#equalsIgnoreCase(String)} does not tell this: it
+     * matches a dotless i with i, which a server keeps apart.
+     *
+     * @param a a name
+     * @param b another name
+     * @return whether both are given and uppercase to the same
+     */
+    public static boolean equalNames(final String a, final String b) {
+        return a != null && b != null && toUpperCase(a).equals(toUpperCase(b));
+    }
 }

@@ -51,7 +51,7 @@ class SmbTree {
     }
 
     boolean matches(final String share, final String service) {
-        return this.share.equalsIgnoreCase(share)
+        return SmbUpcase.equalNames(this.share, share)
                 && (service == null || service.startsWith("??") || this.service.equalsIgnoreCase(service));
     }
 

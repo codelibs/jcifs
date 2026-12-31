@@ -668,8 +668,7 @@ public final class NtlmPasswordAuthentication implements Principal, Serializable
     @Override
     public boolean equals(final Object obj) {
         if (obj instanceof final NtlmPasswordAuthentication ntlm) {
-            if (ntlm.domain.toUpperCase(Locale.ROOT).equals(domain.toUpperCase(Locale.ROOT))
-                    && ntlm.username.toUpperCase(Locale.ROOT).equals(username.toUpperCase(Locale.ROOT))) {
+            if (SmbUpcase.equalNames(ntlm.domain, domain) && SmbUpcase.equalNames(ntlm.username, username)) {
                 if (hashesExternal && ntlm.hashesExternal) {
                     return Arrays.equals(ansiHash, ntlm.ansiHash) && Arrays.equals(unicodeHash, ntlm.unicodeHash);
                     /* This still isn't quite right. If one npa object does not have external
@@ -690,7 +689,7 @@ public final class NtlmPasswordAuthentication implements Principal, Serializable
      */
     @Override
     public int hashCode() {
-        return getName().toUpperCase(Locale.ROOT).hashCode();
+        return SmbUpcase.toUpperCase(getName()).hashCode();
     }
 
     /**

@@ -24,7 +24,6 @@ import java.security.MessageDigest;
 import java.security.Principal;
 import java.util.Arrays;
 import java.util.HashSet;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
@@ -357,9 +356,9 @@ public class NtlmPasswordAuthenticator implements Principal, CredentialsInternal
             if (!(this instanceof NtlmPasswordAuthentication) && hasExternalHashes(ntlm)) {
                 return false;
             }
-            String domA = ntlm.getUserDomain() != null ? ntlm.getUserDomain().toUpperCase(Locale.ROOT) : null;
-            String domB = this.getUserDomain() != null ? this.getUserDomain().toUpperCase(Locale.ROOT) : null;
-            return ntlm.type == this.type && Objects.equals(domA, domB) && ntlm.getUsername().equalsIgnoreCase(this.getUsername())
+            String domA = ntlm.getUserDomain() != null ? SmbUpcase.toUpperCase(ntlm.getUserDomain()) : null;
+            String domB = this.getUserDomain() != null ? SmbUpcase.toUpperCase(this.getUserDomain()) : null;
+            return ntlm.type == this.type && Objects.equals(domA, domB) && SmbUpcase.equalNames(ntlm.getUsername(), this.getUsername())
                     && Objects.equals(getPassword(), ntlm.getPassword());
         }
         return false;
@@ -375,7 +374,7 @@ public class NtlmPasswordAuthenticator implements Principal, CredentialsInternal
      */
     @Override
     public int hashCode() {
-        return getName().toUpperCase(Locale.ROOT).hashCode();
+        return SmbUpcase.toUpperCase(getName()).hashCode();
     }
 
     /**
