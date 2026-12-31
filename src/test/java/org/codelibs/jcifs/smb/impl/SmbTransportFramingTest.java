@@ -24,6 +24,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.util.Arrays;
 import java.util.concurrent.Semaphore;
 
 import org.codelibs.jcifs.smb.Address;
@@ -35,6 +36,7 @@ import org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndXResponse;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2Constants;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2EchoRequest;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2EchoResponse;
+import org.codelibs.jcifs.smb.internal.smb2.ServerMessageBlock2Response;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2SigningDigest;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2WriteRequest;
 import org.codelibs.jcifs.smb.util.Encdec;
@@ -44,6 +46,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -277,6 +280,108 @@ class SmbTransportFramingTest {
         Encdec.enc_uint32le(72, invalid, 4 + 20);
         assertThrows(IOException.class, () -> skip(invalid));
         assertEquals(0, permits.availablePermits());
+    }
+
+    /** An error reply to message 10 that grants four credits. */
+    private static byte[] errorReply(final int status, final int flags) {
+        final byte[] reply = frame(73, 10, true);
+        Encdec.enc_uint32le(status, reply, 4 + 8);
+        Encdec.enc_uint16le((short) 4, reply, 4 + 14);
+        Encdec.enc_uint32le(flags, reply, 4 + 16);
+        reply[4 + 64] = 9;
+        return reply;
+    }
+
+    private void stopWaitingForSigned(final byte[] requestSignature) throws Exception {
+        final Smb2EchoResponse response = new Smb2EchoResponse(this.configuration);
+        response.setMid(10);
+        response.setDigest(new Smb2SigningDigest(new byte[16], Smb2Constants.SMB2_DIALECT_0210, null));
+        if (requestSignature != null) {
+            setRequestSignature(response, requestSignature);
+        }
+        this.transport.unregisterResponse(new Smb2EchoRequest(this.configuration), response);
+    }
+
+    private static void setRequestSignature(final Smb2EchoResponse response, final byte[] signature) {
+        try {
+            final Field field = ServerMessageBlock2Response.class.getDeclaredField("requestSignature");
+            field.setAccessible(true);
+            field.set(response, signature);
+        } catch (final ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** The waited for reply is accepted without a signature, so the discarded one must be too. */
+    @ParameterizedTest
+    @CsvSource({ "0xC0000203, 9", // USER_SESSION_DELETED, flagged as signed with a signature that does not verify
+            "0xC00000C9, 1", // NETWORK_NAME_DELETED
+            "0xC0000128, 1", // FILE_CLOSED
+            "0xC000000D, 1" }) // INVALID_PARAMETER
+    void lateUnsignedErrorReplyKeepsTheConnectionAndItsGrant(final String status, final int flags) throws Exception {
+        when(this.configuration.isRequireSecureNegotiate()).thenReturn(true);
+        final Semaphore permits = permits();
+        stopWaitingForSigned(null);
+        skip(errorReply(Long.decode(status).intValue(), flags));
+        assertEquals(4, permits.availablePermits());
+    }
+
+    @Test
+    void lateErrorReplyMayReflectTheRequestSignature() throws Exception {
+        when(this.configuration.isRequireSecureNegotiate()).thenReturn(true);
+        final Semaphore permits = permits();
+        final byte[] signature = new byte[16];
+        Arrays.fill(signature, (byte) 7);
+        stopWaitingForSigned(signature);
+        final byte[] reply = errorReply(NtStatus.NT_STATUS_NETWORK_NAME_DELETED, 9);
+        System.arraycopy(signature, 0, reply, 4 + 48, 16);
+        skip(reply);
+        assertEquals(4, permits.availablePermits());
+    }
+
+    @Test
+    void lateUnsignedReplyOfAnotherStatusStillFails() throws Exception {
+        when(this.configuration.isRequireSecureNegotiate()).thenReturn(true);
+        final Semaphore permits = permits();
+        stopWaitingForSigned(null);
+        assertThrows(IOException.class, () -> skip(errorReply(0xC0000022, 1))); // ACCESS_DENIED
+        assertEquals(0, permits.availablePermits());
+    }
+
+    /** Without secure negotiation a waited for error reply is not checked, whatever its status. */
+    @Test
+    void lateUnsignedErrorReplyIsNotCheckedWithoutSecureNegotiate() throws Exception {
+        when(this.configuration.isRequireSecureNegotiate()).thenReturn(false);
+        final Semaphore permits = permits();
+        stopWaitingForSigned(null);
+        skip(errorReply(0xC0000022, 1)); // ACCESS_DENIED
+        assertEquals(4, permits.availablePermits());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "0xC0000203", "0xC000035C" }) // USER_SESSION_DELETED, NETWORK_SESSION_EXPIRED
+    void lateCleartextSessionLossIsAcceptedForEncryptedRequest(final String status) throws Exception {
+        final Semaphore permits = permits();
+        final Smb2EchoResponse response = new Smb2EchoResponse(this.configuration);
+        response.setMid(10);
+        response.setEncryptedReplyRequired(true);
+        this.transport.unregisterResponse(new Smb2EchoRequest(this.configuration), response);
+        skip(errorReply(Long.decode(status).intValue(), 1));
+        assertEquals(4, permits.availablePermits());
+    }
+
+    /** STATUS_PENDING already settled the first command, so only the ones after it are still owed. */
+    @Test
+    void lateCompoundReturnsGrantsBehindAnAsyncFirstCommand() throws Exception {
+        final Semaphore permits = permits();
+        stopWaiting(11);
+        final byte[] compound = frame(152, 10, true);
+        Encdec.enc_uint16le((short) 8, compound, 4 + 14);
+        Encdec.enc_uint32le(72, compound, 4 + 20);
+        System.arraycopy(frame(80, 11, true), 4, compound, 4 + 72, 80);
+        Encdec.enc_uint16le((short) 3, compound, 4 + 72 + 14);
+        skip(compound);
+        assertEquals(3, permits.availablePermits());
     }
 
     @Test

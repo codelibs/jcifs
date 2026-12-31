@@ -168,7 +168,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
 
     // A caller can stop waiting before or during a receive. Track the wire ids independently
     // of the caller's response objects, without retaining its buffers after an interrupt.
-    private record PendingCredit(SMBSigningDigest digest, boolean encrypted) {
+    private record PendingCredit(SMBSigningDigest digest, boolean encrypted, byte[] requestSignature) {
     }
 
     private final Map<Long, PendingCredit> pendingCredits = new ConcurrentHashMap<>();
@@ -1246,10 +1246,15 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
             return;
         }
         final int status = Encdec.dec_uint32le(header, 8);
-        if (status == STATUS_USER_SESSION_DELETED || status == STATUS_NETWORK_SESSION_EXPIRED) {
+        if (isSessionLost(status)) {
             return;
         }
         throw new IOException(String.format("Reply 0x%08x to an encrypted request arrived in the clear (%s)", status, response));
+    }
+
+    /** The two statuses a server that no longer knows the session reports, see {@link #checkReplyIsEncrypted}. */
+    private static boolean isSessionLost(final int status) {
+        return status == STATUS_USER_SESSION_DELETED || status == STATUS_NETWORK_SESSION_EXPIRED;
     }
 
     private <T extends CommonServerMessageBlockResponse> T setupResponses(final CommonServerMessageBlockRequest request, T response)
@@ -1784,7 +1789,9 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 return;
             }
             log.warn("Skipping message {}", key);
-            if (this.smb2 && this.pendingCredits.containsKey(key)) {
+            // Not only when this message id is owed: STATUS_PENDING settles the first command of a compound while the
+            // commands behind it in the final reply are still owed.
+            if (this.smb2 && !this.pendingCredits.isEmpty()) {
                 skipSmb2Reply(size);
             } else {
                 skipMessageBytes(size - headerSize);
@@ -1799,8 +1806,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
     protected void unregisterResponse(final Request request, final Response response) {
         // Transactions do not acquire a permit here. An async request has already
         // returned its credits with STATUS_PENDING.
-        if (request instanceof SmbComTransaction || !(request instanceof CommonServerMessageBlockRequest smb)
-                || smb.isResponseAsync()) {
+        if (request instanceof SmbComTransaction || !(request instanceof CommonServerMessageBlockRequest smb) || smb.isResponseAsync()) {
             super.unregisterResponse(request, response);
             return;
         }
@@ -1811,7 +1817,8 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 this.credits.release(response.getGrantedCredits());
             } else if (!isDisconnected()) {
                 final PendingCredit pending = response instanceof ServerMessageBlock2Response reply
-                        ? new PendingCredit(reply.getDigest(), reply.isEncryptedReplyRequired()) : new PendingCredit(null, false);
+                        ? new PendingCredit(reply.getDigest(), reply.isEncryptedReplyRequired(), reply.getRequestSignature())
+                        : new PendingCredit(null, false, null);
                 this.pendingCredits.put(response.getMid(), pending);
             }
             super.unregisterResponse(request, response);
@@ -1851,15 +1858,19 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
             final long mid = Encdec.dec_uint64le(this.sbuf, 4 + 24);
             final PendingCredit pending = this.pendingCredits.get(mid);
             final int size = next == 0 ? remaining : next;
-            if (pending != null && pending.encrypted() && !isDispatchingEncrypted()) {
+            final int status = Encdec.dec_uint32le(this.sbuf, 4 + 8);
+            // A discarded reply is held to the same rules as one that is waited for.
+            if (pending != null && pending.encrypted() && !isDispatchingEncrypted() && !isSessionLost(status)) {
                 throw new IOException("Unencrypted reply to an encrypted request");
             }
-            final boolean interim = (this.sbuf[4 + 16] & ServerMessageBlock2.SMB2_FLAGS_ASYNC_COMMAND) != 0
-                    && Encdec.dec_uint32le(this.sbuf, 4 + 8) == NtStatus.NT_STATUS_PENDING;
-            if (pending != null && pending.digest() != null && !isDispatchingEncrypted() && !interim) {
+            final boolean interim =
+                    (this.sbuf[4 + 16] & ServerMessageBlock2.SMB2_FLAGS_ASYNC_COMMAND) != 0 && status == NtStatus.NT_STATUS_PENDING;
+            final var config = getContext().getConfig();
+            if (pending != null && pending.digest() != null && !isDispatchingEncrypted() && !interim
+                    && (config.isRequireSecureNegotiate() || status == NtStatus.NT_STATUS_SUCCESS)
+                    && !ServerMessageBlock2Response.mayBeUnsigned(status, this.sbuf, 4, pending.requestSignature())) {
                 // A discarded signed reply still changes the credit balance. Verify
                 // the complete command, including any compound padding, first.
-                final var config = getContext().getConfig();
                 if (size > Math.max(config.getMaximumBufferSize(), (long) config.getMaximumTransferSize() + 4096)) {
                     throw new IOException("Oversized signed SMB2 reply");
                 }
