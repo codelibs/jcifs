@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -22,13 +23,18 @@ import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.SmbConstants;
 import org.codelibs.jcifs.smb.internal.CommonServerMessageBlockResponse;
 import org.codelibs.jcifs.smb.internal.Request;
+import org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndX;
+import org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndXResponse;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2ReadRequest;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2ReadResponse;
+import org.codelibs.jcifs.smb.internal.util.SMBUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -204,46 +210,35 @@ class SmbFileInputStreamTest {
             assertEquals(-1, res);
         }
 
-        @Test
-        @DisplayName("LargeReadX splits count across maxCount/openTimeout")
-        void largeReadXSetsRequestFields() throws Exception {
+        @ParameterizedTest
+        @CsvSource({ "false, 1048576, 65465", "true, 1048576, 65465", "false, 32768, 32698" })
+        @DisplayName("Stream and random access READ_ANDX replies must fit the SMB1 decoder")
+        void largeReadXFitsResponseDecoder(boolean signed, int receiveBufferSize, int expectedCount) throws Exception {
             when(mockTree.isSMB2()).thenReturn(false);
             when(mockTree.hasCapability(SmbConstants.CAP_LARGE_READX)).thenReturn(true);
-            when(mockTree.areSignaturesActive()).thenReturn(false);
-            when(mockConfig.getReceiveBufferSize()).thenReturn(0x200000); // large to allow big block size
-            when(mockTree.getReceiveBufferSize()).thenReturn(0x200000);
-            when(mockTree.getMaximumBufferSize()).thenReturn(0x200000);
+            when(mockTree.areSignaturesActive()).thenReturn(signed);
+            when(mockConfig.getReceiveBufferSize()).thenReturn(receiveBufferSize);
+            when(mockFile.ensureTreeConnected()).thenReturn(mockTree);
+            when(mockFile.openUnshared(anyInt(), anyInt(), anyInt(), anyInt(), anyInt())).thenReturn(mockHandle);
 
-            // Make TYPE_FILESYSTEM path, not named pipe
-            when(mockFile.getType()).thenReturn(SmbConstants.TYPE_FILESYSTEM);
-
-            // Capture the ReadAndX request; throw to short-circuit network
-            doAnswer(inv -> {
-                throw new SmbException("short-circuit");
-            }).when(mockTree)
-                    .send(any(org.codelibs.jcifs.smb.internal.CommonServerMessageBlockRequest.class),
-                            any(org.codelibs.jcifs.smb.internal.CommonServerMessageBlockResponse.class), any(RequestParam.class));
-
-            SmbFileInputStream in = new SmbFileInputStream(mockFile, mockTree, mockHandle);
-
-            ArgumentCaptor<org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndX> cap =
-                    ArgumentCaptor.forClass(org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndX.class);
-
-            // Act: choose len so upper/lower 16-bit parts are exercised
-            byte[] buf = new byte[0x30000];
-            try {
-                in.readDirect(buf, 0, 0x12345);
-                fail("Expected IOException due to short-circuit");
-            } catch (IOException expected) {
-                // expected
+            // The mock returns EOF on the first request from each reader.
+            byte[] buffer = new byte[1024 * 1024];
+            try (SmbFileInputStream stream = new SmbFileInputStream(mockFile);
+                    SmbRandomAccessFile random = new SmbRandomAccessFile(mockFile, "r")) {
+                stream.read(buffer);
+                random.read(buffer);
             }
 
-            // Assert captured request parameters
-            verify(mockTree).send(cap.capture(), any(org.codelibs.jcifs.smb.internal.CommonServerMessageBlockResponse.class),
-                    any(RequestParam.class));
-            org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndX req = cap.getValue();
-            assertEquals(0x12345 & 0xFFFF, req.getMaxCount(), "maxCount should contain lower 16 bits");
-            assertEquals(0x12345, req.getMinCount(), "minCount should remain original full value");
+            ArgumentCaptor<SmbComReadAndX> reads = ArgumentCaptor.forClass(SmbComReadAndX.class);
+            verify(mockTree, times(2)).send(reads.capture(), any(SmbComReadAndXResponse.class), any(RequestParam.class));
+            for (SmbComReadAndX read : reads.getAllValues()) {
+                byte[] wire = new byte[128];
+                read.encode(wire, 0);
+                // MaxCountLow and MaxCountHigh are separated by MinCount.
+                int maxCountLow = SMBUtil.readInt2(wire, 43);
+                int maxCountHigh = SMBUtil.readInt4(wire, 47);
+                assertEquals(expectedCount, (maxCountHigh << 16) | maxCountLow);
+            }
         }
 
         @Test
