@@ -259,7 +259,8 @@ public final class TcpRelay implements AutoCloseable {
                         if (!isLoneInterimReply(buffer, read) && this.corruptNextReply.compareAndSet(true, false)) {
                             buffer[read - 1] ^= 1;
                         }
-                        final int lead = this.leadBytes.getAndSet(0);
+                        // an interim reply only announces the one to be split
+                        final int lead = isLoneInterimReply(buffer, read) ? 0 : this.leadBytes.getAndSet(0);
                         if (lead > 0 && lead < read) {
                             // held before the client can see anything, so that a release cannot come first
                             holdReplies();

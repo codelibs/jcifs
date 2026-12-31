@@ -313,6 +313,10 @@ public abstract class Transport implements Runnable, AutoCloseable {
     /** Stops routing replies to a caller that has finished waiting. */
     protected void unregisterResponse(final Request request, final Response response) {
         this.response_map.remove(response.getMid());
+        if (!response.isReceived()) {
+            // the receiver may have looked it up already, and be reading it
+            response.abandon();
+        }
     }
 
     /** Signals completion on the receiver thread, even if the caller has stopped waiting. */

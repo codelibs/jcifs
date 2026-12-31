@@ -163,6 +163,8 @@ class SmbTransportImplTest {
 
         assertInstanceOf(TransportException.class, thrown.getCause());
         verify(spied).disconnect(true);
+        // whatever the receiver still has of it must not be written into an array of the caller
+        assertEquals(Boolean.TRUE, getField(response, "abandoned"));
     }
 
     @Test

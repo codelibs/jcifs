@@ -72,7 +72,7 @@ public class TransCallNamedPipeResponse extends SmbComTransactionResponse {
         if (len > this.outputBuffer.length) {
             throw new SMBProtocolDecodingException("Payload exceeds buffer size");
         }
-        System.arraycopy(buffer, bufferIndex, this.outputBuffer, 0, len);
+        copyToCaller(buffer, bufferIndex, this.outputBuffer, 0, len);
         return len;
     }
 

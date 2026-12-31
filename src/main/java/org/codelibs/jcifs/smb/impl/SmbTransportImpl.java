@@ -1736,7 +1736,9 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 }
 
                 if (r.getDataLength() > 0) {
-                    readn(this.in, r.getData(), r.getOffset(), r.getDataLength()); /* read direct */
+                    // not straight into the caller's array, which is the caller's again if it stops waiting meanwhile
+                    readn(this.in, buffer, 4 + off, r.getDataLength());
+                    r.copyData(buffer, 4 + off);
                 }
             } else {
                 readn(this.in, buffer, 4 + SMB1_HEADER_LENGTH, size - SMB1_HEADER_LENGTH);
@@ -2438,6 +2440,8 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 // be written to. Its buffer only goes back to the cache once every fragment has arrived.
                 if (resp.isReceived() && !resp.hasMoreElements()) {
                     getContext().getBufferCache().releaseBuffer(resp.releaseBuffer());
+                } else {
+                    resp.abandon();
                 }
             }
         } catch (final InterruptedException ie) {

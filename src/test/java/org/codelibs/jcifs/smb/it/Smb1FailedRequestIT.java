@@ -51,15 +51,15 @@ import org.testcontainers.images.builder.ImageFromDockerfile;
 import org.testcontainers.images.builder.Transferable;
 
 /**
- * SMB1 transactions, here a directory listing, that end some other way than with their reply: the caller stops waiting
- * while the reply is still arriving, or the connection goes away underneath it.
+ * SMB1 requests that end some other way than with their reply: the caller stops waiting while the reply is still
+ * arriving, or the connection goes away underneath it.
  *
  * <p>
  * The rest of the suite does not speak SMB1, so this class starts its own server from the same image.
  * </p>
  */
 @RequiresBackend(SmbBackend.SAMBA)
-class Smb1TransactionFailureIT extends AbstractSmbIT {
+class Smb1FailedRequestIT extends AbstractSmbIT {
 
     /** Past the session header and the SMB1 header, so the client already knows whose reply it is reading. */
     private static final int LEAD_BYTES = 40;
@@ -118,7 +118,7 @@ class Smb1TransactionFailureIT extends AbstractSmbIT {
                 }, "interrupted-listing");
                 worker.setDaemon(true);
                 worker.start();
-                awaitReceiverInsideReply();
+                awaitReplyBeingRead();
                 worker.interrupt();
                 worker.join(TimeUnit.SECONDS.toMillis(5));
                 assertFalse(worker.isAlive(), () -> "still waiting after the interrupt, at " + Arrays.toString(worker.getStackTrace()));
@@ -128,6 +128,19 @@ class Smb1TransactionFailureIT extends AbstractSmbIT {
                 assertEquals('l', other.readByte(), "another open file on the connection");
                 assertTrue(share.list().length > 0, "a listing after the interrupted one");
                 assertEquals(connections, relay.acceptedConnections(), "the client had to reconnect");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("an interrupted read writes nothing into the caller's array once it has thrown")
+    void interruptedReadLeavesTheArrayAlone() throws Exception {
+        final CIFSContext context = smb1Context();
+        try (TcpRelay relay = TcpRelay.to(samba.getHost(), samba.getMappedPort(445))) {
+            final String url = "smb://" + relay.host() + ":" + relay.port() + "/" + server().share() + "/smb1-read.bin";
+            try (SmbRandomAccessFile file = new SmbRandomAccessFile(new SmbFile(url, context), "rw")) {
+                file.write(abandonedReadContent());
+                assertAbandonedReadLeavesTheArrayAlone(relay, file, () -> new SmbFile(url, context).length());
             }
         }
     }
@@ -195,17 +208,4 @@ class Smb1TransactionFailureIT extends AbstractSmbIT {
         return server().context(props);
     }
 
-    private static void awaitReceiverInsideReply() throws InterruptedException {
-        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (System.nanoTime() < deadline) {
-            if (Thread.getAllStackTraces()
-                    .values()
-                    .stream()
-                    .anyMatch(stack -> Arrays.stream(stack).anyMatch(frame -> "doRecvSMB1".equals(frame.getMethodName())))) {
-                return;
-            }
-            Thread.sleep(10);
-        }
-        throw new AssertionError("the client never started reading the reply");
-    }
 }
