@@ -797,7 +797,7 @@ public class SmbFile extends URLConnection implements SmbResource, SmbConstants 
                 final SmbComSeekResponse seekResp = new SmbComSeekResponse(config);
                 seekReq.setFid(response.getFid());
                 try {
-                    h.send(seekReq, seekResp);
+                    h.send(seekReq, seekResp, RequestParam.NO_RETRY);
                     if (log.isDebugEnabled() && seekResp.getOffset() != fileSize) {
                         log.debug(String.format("Open returned wrong size %d != %d", fileSize, seekResp.getOffset()));
                     }
