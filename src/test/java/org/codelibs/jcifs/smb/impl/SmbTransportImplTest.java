@@ -698,20 +698,25 @@ class SmbTransportImplTest {
         assertTrue(response.isVerifyFailed());
     }
 
-    @ParameterizedTest(name = "client enforces signing: {0}, offers extended security: {1}")
-    @CsvSource({ "true, false, true", "false, true, true", "false, false, false" })
-    @DisplayName("what the server says of its capabilities does not turn the signature check off")
-    void theNegotiateReplyDoesNotTurnTheCheckOff(final boolean clientEnforces, final boolean offersExtendedSecurity, final boolean checked)
-            throws Exception {
+    @ParameterizedTest(name = "client enforces: {0}, extended security: {1}, forced: {2}, server requires: {3}, offers: {4}")
+    @CsvSource({ "true, false, true, true, true, true", "false, true, false, true, true, true", "false, false, false, true, true, false",
+            "false, true, false, false, true, false", "false, true, true, false, true, true", "false, true, true, false, false, false",
+            "true, true, true, false, false, true" })
+    @DisplayName("when an SMB1 reply is held to its signature")
+    void whenAnSmb1ReplyIsHeldToItsSignature(final boolean clientEnforces, final boolean offersExtendedSecurity, final boolean forced,
+            final boolean serverRequires, final boolean serverOffers, final boolean checked) throws Exception {
         final SmbNegotiationResponse negotiated = mock(SmbNegotiationResponse.class);
-        when(negotiated.isSigningRequired()).thenReturn(true);
-        // as an altered negotiate reply would have it
+        when(negotiated.isSigningRequired()).thenReturn(serverRequires);
+        when(negotiated.isSigningEnabled()).thenReturn(serverOffers);
+        // as an altered negotiate reply would have it: this does not turn the check off
         when(negotiated.haveCapabilitiy(SmbConstants.CAP_EXTENDED_SECURITY)).thenReturn(false);
         when(cfg.isSigningEnforced()).thenReturn(clientEnforces);
         when(cfg.getFlags2()).thenReturn(offersExtendedSecurity ? SmbConstants.FLAGS2_EXTENDED_SECURITY_NEGOTIATION : 0);
         setField(transport, "negotiated", negotiated);
         // connected, so that asking about the negotiation does not try to connect
         setField(transport, "state", 2);
+        // as for IPC$, or by the configuration
+        setField(transport, "signingEnforced", forced);
         final SMB1SigningDigest digest = mock(SMB1SigningDigest.class);
         setField(transport, "digest", digest);
 

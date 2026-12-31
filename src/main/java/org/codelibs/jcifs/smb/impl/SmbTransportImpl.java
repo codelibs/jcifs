@@ -2238,16 +2238,26 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
     }
 
     /**
-     * Whether the SMB1 reply to a request signed with the given key is held to its signature. It is where signing is
-     * required, by either side, and this client either enforces signing itself or asks for extended security: with
-     * signing merely available the server signs nothing, and Samba signs nothing for a session set up without extended
-     * security, even where it requires signing. The reply to the request that first brings the key to the connection is
-     * not held to it either.
+     * Whether the SMB1 reply to a request signed with the given key is held to its signature. It is where this client
+     * enforces signing by configuration, and where it asks for extended security and either the server requires signing,
+     * or signing is forced for the connection, as for IPC$, and the server offers it. A server that offers none signs
+     * nothing, with signing merely available neither does one, and Samba signs nothing for a session set up without
+     * extended security, even where it requires signing. The reply to the request that first brings the key to the
+     * connection is not held to it either.
      */
     private boolean isSmb1ReplySigned(final SMBSigningDigest requestDigest) throws SmbException {
+        if (requestDigest == null || requestDigest != this.digest) {
+            return false;
+        }
+        if (getContext().getConfig().isSigningEnforced()) {
+            return true;
+        }
         // not by the capabilities: they are in an unauthenticated reply, while what is asked for is this client's doing
-        return requestDigest != null && requestDigest == this.digest && isSigningEnforced() && (getContext().getConfig().isSigningEnforced()
-                || (getContext().getConfig().getFlags2() & SmbConstants.FLAGS2_EXTENDED_SECURITY_NEGOTIATION) != 0);
+        if ((getContext().getConfig().getFlags2() & SmbConstants.FLAGS2_EXTENDED_SECURITY_NEGOTIATION) == 0) {
+            return false;
+        }
+        final SmbNegotiationResponse nego = getNegotiateResponse();
+        return nego.isSigningRequired() || this.signingEnforced && nego.isSigningEnabled();
     }
 
     <T extends CommonServerMessageBlockResponse> T send(final CommonServerMessageBlockRequest request, T response,
