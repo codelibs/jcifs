@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -28,6 +29,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Properties;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
@@ -160,6 +162,29 @@ class Smb1FailedRequestIT extends AbstractSmbIT {
                 return file.readByte();
             }
         });
+    }
+
+    /** A file ID belongs to the connection it was opened on, so a request naming one must not be sent on another. */
+    @Test
+    @DisplayName("a copy cut off while the times are set does not send its file ID again")
+    void cutCopyDoesNotResendItsFileId() throws Exception {
+        final CIFSContext context = smb1Context();
+        final AtomicInteger sent = new AtomicInteger();
+        try (TcpRelay relay = TcpRelay.to(samba.getHost(), samba.getMappedPort(445))) {
+            relay.inspectMessages((fromServer, message) -> {
+                // a TRANSACTION2 request whose setup word is SET_FILE_INFORMATION
+                if (!fromServer && message.length > 62 && message[4] == 0x32 && message[61] == 0x08 && message[62] == 0
+                        && sent.incrementAndGet() == 1) {
+                    relay.dropConnections();
+                }
+            });
+            final String url = "smb://" + relay.host() + ":" + relay.port() + "/" + server().share() + "/";
+            writeFile(new SmbFile(url, context), "smb1-copy-source.txt", "copied");
+
+            assertThrows(CIFSException.class,
+                    () -> new SmbFile(url + "smb1-copy-source.txt", context).copyTo(new SmbFile(url + "smb1-copy.txt", context)));
+            assertEquals(1, sent.get(), "requests naming the file ID");
+        }
     }
 
     /** Drops the connection under a request waiting for its reply, which should then go through on a new one. */
