@@ -40,6 +40,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -169,6 +170,8 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
     private Smb2NegotiateRequest negotiateRequest;
 
     private final Semaphore credits = new Semaphore(1, true);
+    /* counts the connections given up, so that a wait for a credit can tell that its own is gone */
+    private final AtomicInteger abandonedConnections = new AtomicInteger();
 
     // A caller can stop waiting before or during a receive. Track the wire ids independently
     // of the caller's response objects, without retaining its buffers after an interrupt.
@@ -837,6 +840,23 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
     }
 
     @Override
+    protected void connectionLost() {
+        abandonCreditWaits();
+    }
+
+    /*
+     * Wakes whoever waits for a credit: nothing grants one on a connection that is gone, and the next one is made by
+     * another transport, or starts its credits over.
+     */
+    private void abandonCreditWaits() {
+        synchronized (this.abandonedConnections) {
+            this.abandonedConnections.incrementAndGet();
+            this.credits.drainPermits();
+            this.credits.release(Integer.MAX_VALUE / 2);
+        }
+    }
+
+    @Override
     protected synchronized boolean doDisconnect(final boolean hard, final boolean inUse) throws IOException {
         final ListIterator<SmbSessionImpl> iter = this.sessions.listIterator();
         boolean wasInUse = false;
@@ -886,6 +906,8 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
             this.digest = null;
             this.tconHostName = null;
             this.transportContext.getTransportPool().removeTransport(this);
+            // after the logoff above, which needs credits of its own
+            abandonCreditWaits();
         }
         return wasInUse;
     }
@@ -1143,6 +1165,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                                     chain == request && next == null && chain instanceof final CreditAdjustableRequest c
                                             && c.getCreditCharge() > 1 && c.isCreditAdjustmentAllowed() ? c : null;
                             final int required = adjustable == null ? cost : 1;
+                            final int connection = this.abandonedConnections.get();
                             // nothing grants a credit on a lost connection: go without one, and let sending report the loss
                             if (isConnectionLost()) {
                                 log.debug("Not waiting for credits on a lost connection");
@@ -1150,6 +1173,9 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                                 this.credits.acquire(required);
                             } else if (!this.credits.tryAcquire(required, getResponseTimeout(chain), TimeUnit.MILLISECONDS)) {
                                 throw new SmbException("Failed to acquire credits in time");
+                            }
+                            if (connection != this.abandonedConnections.get()) {
+                                throw new TransportException("Connection lost while waiting for a credit");
                             }
                             if (adjustable != null) {
                                 // Reserve any extras without blocking while holding the first credit.
