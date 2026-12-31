@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.net.MalformedURLException;
@@ -17,6 +18,9 @@ import java.net.UnknownHostException;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.invocation.InvocationOnMock;
 import org.mockito.stubbing.Answer;
 
@@ -144,6 +148,22 @@ class SmbRandomAccessFileTest {
         assertEquals(10, bytesRead);
         assertArrayEquals(new byte[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 }, buffer);
         assertEquals(10, smbRandomAccessFile.getFilePointer());
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "1048576, 65465", "4096, 4026" })
+    void testReadCountFitsTheProtocolFields(int receiveBufferSize, int expectedCount) throws Exception {
+        smbTransport.rcv_buf_size = receiveBufferSize;
+        SmbRandomAccessFile file = new SmbRandomAccessFile(smbFile, "r");
+        // The mock answers nothing, so the first request comes back as end of file
+        file.read(new byte[0x10000]);
+
+        ArgumentCaptor<SmbComReadAndX> request = ArgumentCaptor.forClass(SmbComReadAndX.class);
+        verify(smbFile).send(request.capture(), any(SmbComReadAndXResponse.class));
+        byte[] parameters = new byte[32];
+        request.getValue().writeParameterWordsWireFormat(parameters, 0);
+        // MaxCount follows the FID and the 32-bit offset
+        assertEquals(expectedCount, ServerMessageBlock.readInt2(parameters, 6));
     }
 
     @Test
