@@ -840,6 +840,14 @@ class SmbTreeConnection {
                 SmbTreeImpl t = getTree()) {
             transport.ensureConnected();
 
+            // connecting, here or for an attempt that failed, may have moved the location, and the request has to follow
+            // whether or not this tree is marked as in DFS; a share that is itself in DFS is sent the full path
+            if (request != null && request.getPath() != null && loc.getDfsReferral() != null && isOnReferredShare(loc, session, t)) {
+                final String path = loc.handleDFSReferral(loc.getDfsReferral(), request.getPath());
+                request.setPath(path);
+                setReferredPath(loc, request, path);
+            }
+
             final String rpath = request != null ? request.getPath() : loc.getUNCPath();
             final String rfullpath =
                     request != null ? request.getFullUNCPath() : '\\' + loc.getServer() + '\\' + loc.getShare() + loc.getUNCPath();
@@ -851,12 +859,6 @@ class SmbTreeConnection {
                 if (isOnReferredShare(loc, session, t)) {
                     // the location is already on this tree: the referrals recorded on it are keyed by the paths of
                     // others, and applying one would cut a link's length off a path that does not contain the link
-                    if (rpath != null && request != null && loc.getDfsReferral() != null) {
-                        final String path = loc.handleDFSReferral(loc.getDfsReferral(), rpath);
-                        request.setPath(path);
-                        // a share that is itself in DFS is sent the full path, which connecting above may have changed
-                        setReferredPath(loc, request, path);
-                    }
                     if (!t.isDfs() || request != null && request.getPath() == null) {
                         return loc;
                     }
