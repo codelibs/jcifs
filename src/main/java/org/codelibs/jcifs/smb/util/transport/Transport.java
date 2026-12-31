@@ -413,6 +413,10 @@ public abstract class Transport implements Runnable, AutoCloseable {
                         if (!curResp.isReceived() && handleIntermediate(curReq, curResp)) {
                             continue;
                         }
+                        // a reply that has arrived stands, whatever has happened to the connection since
+                        if (curResp.isReceived()) {
+                            continue;
+                        }
 
                         // an SMB1 response records the failure without being marked as in error
                         if (curResp.isError() || curResp.getException() != null) {
@@ -434,7 +438,7 @@ public abstract class Transport implements Runnable, AutoCloseable {
                     }
 
                     curResp.wait();
-                    if (handleIntermediate(curReq, curResp)) {
+                    if (handleIntermediate(curReq, curResp) || curResp.isReceived()) {
                         continue;
                     }
                     if (log.isDebugEnabled()) {

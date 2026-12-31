@@ -42,6 +42,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
 
 /**
  * DFS links when a connection breaks or cannot be made.
@@ -215,6 +217,85 @@ class DfsReconnectIT extends AbstractSmbIT {
         try (SmbFile file = new SmbFile(server().url(server().dfsRoot(), "failoverroot/link/target.txt"), context);
                 InputStream in = file.getInputStream()) {
             assertEquals("target file contents\n", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "forbidden", "elsewhere" })
+    @DisplayName("a link whose target cannot be used is not answered by the share another link led to")
+    void unusableLinkIsNotAnsweredByAnotherShare(final String link) throws Exception {
+        final CIFSContext context = server().context();
+        final String interlink = server().url(server().dfsRoot(), "interlink/");
+        // a file of the same name as the one asked for, on the root that the first link leads to
+        try (SmbFile decoy = new SmbFile(server().url("dfs2", "target.txt"), context)) {
+            write(decoy, "not the file asked for");
+            try {
+                read(context, interlink + "target.txt");
+                try (SmbFile parent = new SmbFile(interlink, context)) {
+                    parent.listFiles();
+                    try (SmbFile child = new SmbFile(parent, link + "/target.txt")) {
+                        assertThrows(IOException.class, () -> read(child));
+                        parent.listFiles();
+                        try (SmbFile again = new SmbFile(interlink, context)) {
+                            again.listFiles();
+                        }
+                        assertThrows(IOException.class, () -> read(child));
+                    }
+                }
+            } finally {
+                decoy.delete();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a child made before its directory was resolved keeps to the target after a reconnect")
+    void childMadeBeforeItsDirectoryWasResolvedKeepsToTheTarget() throws Exception {
+        final CIFSContext context = server().context();
+        // on the target, a file at the path the child has on the namespace
+        this.workDir = new SmbFile(server().url(server().share(), "link/"), context);
+        this.workDir.mkdirs();
+        try (SmbFile decoy = new SmbFile(this.workDir, "target.txt")) {
+            write(decoy, "not the file asked for");
+        }
+
+        try (TcpRelay relay = TcpRelay.to(server().host(), server().port());
+                SmbFile parent = new SmbFile(root(relay) + "link/", context);
+                SmbFile child = new SmbFile(parent, "target.txt")) {
+            parent.listFiles();
+            relay.dropConnections();
+            parent.listFiles();
+
+            assertEquals("target file contents\n", read(child));
+        }
+    }
+
+    @Test
+    @DisplayName("a directory below a link of another root is listed after its parent")
+    void directoryBelowANestedLinkIsListed() throws Exception {
+        final CIFSContext context = server().context();
+
+        // by way of the relay, so that the namespace and the targets of its links go by different names
+        try (TcpRelay relay = TcpRelay.to(server().host(), server().port());
+                SmbFile interlink = new SmbFile(root(relay) + "interlink/", context)) {
+            interlink.listFiles();
+            try (SmbFile link = new SmbFile(interlink, "link/"); SmbFile subdir = new SmbFile(link, "subdir/")) {
+                link.listFiles();
+
+                assertEquals(List.of("inside.txt"), names(subdir));
+            }
+        }
+    }
+
+    private static void write(final SmbFile file, final String content) throws IOException {
+        try (OutputStream out = file.getOutputStream()) {
+            out.write(content.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static String read(final SmbFile file) throws IOException {
+        try (InputStream in = file.getInputStream()) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 
