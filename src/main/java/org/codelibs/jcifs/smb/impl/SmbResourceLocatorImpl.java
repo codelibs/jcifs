@@ -750,6 +750,14 @@ class SmbResourceLocatorImpl implements SmbResourceLocatorInternal, Cloneable {
     }
 
     /**
+     * Takes the current path, rather than the one of the URL, as what the next referral consumes: for a referral
+     * found on a share that an earlier one led to.
+     */
+    void rebaseDfsPath() {
+        this.uncBeforeDfsReferal = null;
+    }
+
+    /**
      * @param dr
      * @param reqPath
      * @return UNC path the redirect leads to
@@ -772,7 +780,7 @@ class SmbResourceLocatorImpl implements SmbResourceLocatorInternal, Cloneable {
         if (pathConsumed < 0) {
             log.warn("Path consumed out of range " + pathConsumed);
             pathConsumed = 0;
-        } else if (pathConsumed > this.unc.length()) {
+        } else if (pathConsumed > oldUncPath.length()) {
             log.warn("Path consumed out of range " + pathConsumed);
             pathConsumed = oldUncPath.length();
         }

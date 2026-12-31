@@ -497,4 +497,25 @@ class SmbResourceLocatorImplTest {
         assertEquals("/share/zig/zag/", base.getURLPath());
         assertEquals("\\zig\\zag\\", base.getUNCPath());
     }
+
+    @Test
+    @DisplayName("a second target of a link consumes the same part of the path as the first")
+    void anotherTargetOfTheSameLinkKeepsTheRemainder() throws Exception {
+        final SmbResourceLocatorImpl location = locator("smb://server/root/a-long-link/x");
+        final DfsReferralData first = mock(DfsReferralData.class);
+        final DfsReferralData second = mock(DfsReferralData.class);
+        for (final DfsReferralData target : new DfsReferralData[] { first, second }) {
+            when(target.getPathConsumed()).thenReturn("\\a-long-link".length());
+            when(target.getPath()).thenReturn("");
+        }
+        when(first.getShare()).thenReturn("gone");
+        when(second.getShare()).thenReturn("there");
+
+        assertEquals("\\a-long-link\\x", location.getUNCPath()); // read before a referral is followed, as callers do
+        location.handleDFSReferral(first, null);
+        location.handleDFSReferral(second, null);
+
+        assertEquals("\\x", location.getUNCPath());
+        assertEquals("there", location.getShare());
+    }
 }
