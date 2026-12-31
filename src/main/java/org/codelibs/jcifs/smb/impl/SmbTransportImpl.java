@@ -1089,6 +1089,11 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
 
         CommonServerMessageBlockRequest curHead = request;
 
+        // Samba 3.6.5 returns invalid signatures on compound replies, including CREATE/CLOSE and
+        // QUERY_INFO/CLOSE. Send each command separately on signed SMB 2.0.2 and verify every reply.
+        final boolean splitSigned202 = this.negotiated instanceof final Smb2NegotiateResponse nego
+                && nego.getSelectedDialect() == DialectVersion.SMB202 && request.getDigest() != null;
+
         int maxSize = this.smb2 ? smb2MessageLimit(true) : getContext().getConfig().getMaximumBufferSize();
         if (request instanceof final ServerMessageBlock2 smb2Request && smb2Request.isEncrypt()) {
             // The wrapped message must still fit: the transform header is prepended to the whole compound chain.
@@ -1108,7 +1113,8 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                     log.trace(String.format("%s costs %d avail %d (%s)", chain.getClass().getName(), cost, this.credits.availablePermits(),
                             this.name));
                 }
-                if ((next == null || chain.allowChain(next)) && totalSize + size < maxSize && this.credits.tryAcquire(cost)) {
+                final boolean canChain = next == null || (!splitSigned202 && chain.allowChain(next));
+                if (canChain && totalSize + size < maxSize && this.credits.tryAcquire(cost)) {
                     totalSize += size;
                     last = chain;
                     chain = next;
@@ -1195,9 +1201,9 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
             }
 
             if (nextHead != null) {
-                // prepare remaining
-                // (e.g. set session/tree/fileid returned by the previous requests)
-                resp.prepare(nextHead);
+                // Start at the first response so a second split (CREATE, QUERY_INFO, CLOSE) still
+                // supplies the file id from CREATE to CLOSE.
+                response.prepare(nextHead);
             }
             curHead = nextHead;
         }
