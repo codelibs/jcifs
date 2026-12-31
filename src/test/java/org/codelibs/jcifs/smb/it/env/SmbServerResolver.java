@@ -15,12 +15,15 @@
  */
 package org.codelibs.jcifs.smb.it.env;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 
+import org.codelibs.jcifs.smb.DialectVersion;
 import org.opentest4j.TestAbortedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +33,7 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.output.Slf4jLogConsumer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.images.builder.ImageFromDockerfile;
+import org.testcontainers.images.builder.Transferable;
 
 /**
  * Decides which SMB server the integration tests talk to, and starts one if the
@@ -199,6 +203,9 @@ public final class SmbServerResolver {
                         .withExposedPorts(445)
                         .waitingFor(Wait.forListeningPort().withStartupTimeout(Duration.ofMinutes(3)))
                         .withLogConsumer(new Slf4jLogConsumer(log).withPrefix("samba"));
+        if (DialectVersion.SMB1.name().equalsIgnoreCase(setting("DIALECT", "").trim())) {
+            candidate.withCopyToContainer(Transferable.of(smb1Configuration()), "/etc/samba/smb.conf");
+        }
         if (bindDefaultPort) {
             candidate.setPortBindings(List.of("445:445"));
         }
@@ -216,6 +223,21 @@ public final class SmbServerResolver {
                 log.debug("Ignoring failure while discarding the container", stopFailure);
             }
             return null;
+        }
+    }
+
+    /** The image's configuration, opened up to SMB1 for a run pinned to it. */
+    private static String smb1Configuration() {
+        final Path path = SAMBA_CONTEXT.resolve("smb.conf");
+        final String floor = "server min protocol = SMB2_02";
+        try {
+            final String configuration = Files.readString(path);
+            if (!configuration.contains(floor)) {
+                throw new IllegalStateException(path + " no longer contains: " + floor);
+            }
+            return configuration.replace(floor, "server min protocol = NT1");
+        } catch (final IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 

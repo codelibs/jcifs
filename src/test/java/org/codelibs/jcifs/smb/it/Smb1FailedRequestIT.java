@@ -65,7 +65,7 @@ import org.testcontainers.images.builder.Transferable;
  * arriving, or the connection goes away underneath it.
  *
  * <p>
- * The rest of the suite does not speak SMB1, so this class starts its own server from the same image.
+ * The shared server does not normally accept SMB1, so this class starts its own server from the same image.
  * </p>
  */
 @RequiresBackend(SmbBackend.SAMBA)

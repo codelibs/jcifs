@@ -24,9 +24,11 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Properties;
 
+import org.codelibs.jcifs.smb.DialectVersion;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.impl.SmbSymlinkException;
 import org.codelibs.jcifs.smb.it.env.RequiresBackend;
+import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.codelibs.jcifs.smb.it.env.SmbBackend;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
@@ -165,6 +167,7 @@ class SymlinkIT extends AbstractSmbIT {
         }
     }
 
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("a link reports its target rather than resolving it")
     void linkReportsItsTarget() throws Exception {
@@ -177,6 +180,7 @@ class SymlinkIT extends AbstractSmbIT {
         }
     }
 
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("reading a link fails the same way as looking at it")
     void readingALinkReportsTheTargetToo() throws Exception {
@@ -186,6 +190,7 @@ class SymlinkIT extends AbstractSmbIT {
         }
     }
 
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("a link to a directory is reported, not listed through")
     void linkToDirectoryIsReported() throws Exception {
@@ -196,6 +201,7 @@ class SymlinkIT extends AbstractSmbIT {
         }
     }
 
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("a path through a link names the tail the server did not consume")
     void pathThroughALinkReportsTheUnconsumedTail() throws Exception {
@@ -208,6 +214,7 @@ class SymlinkIT extends AbstractSmbIT {
         }
     }
 
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("a deeper path through a link reports a correspondingly longer tail")
     void deeperPathThroughALinkReportsALongerTail() throws Exception {
@@ -218,6 +225,7 @@ class SymlinkIT extends AbstractSmbIT {
         }
     }
 
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("a broken link is reported with its target rather than as missing")
     void brokenLinkIsReportedWithItsTarget() throws Exception {
@@ -228,6 +236,7 @@ class SymlinkIT extends AbstractSmbIT {
         }
     }
 
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("a target outside the share is reported as absolute")
     void targetOutsideTheShareIsAbsolute() throws Exception {
@@ -250,6 +259,7 @@ class SymlinkIT extends AbstractSmbIT {
         return new SmbFile(server().url(server().symlinkShare(), name), server().context(props));
     }
 
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("with following on, a link reads as the file it points at")
     void followingResolvesALink() throws Exception {
@@ -259,6 +269,7 @@ class SymlinkIT extends AbstractSmbIT {
         }
     }
 
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("with following on, a path through a link directory reaches the file")
     void followingResolvesAPathThroughALinkDirectory() throws Exception {
@@ -268,6 +279,7 @@ class SymlinkIT extends AbstractSmbIT {
         }
     }
 
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("with following on, a link to a directory can be listed through")
     void followingListsThroughALinkToADirectory() throws Exception {
@@ -285,6 +297,7 @@ class SymlinkIT extends AbstractSmbIT {
         }
     }
 
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("following still refuses a target outside the share")
     void followingStillRefusesAnAbsoluteTarget() throws Exception {
