@@ -806,7 +806,7 @@ class SmbTreeConnection {
 
         for (int retries = 0; retries < 1 + this.ctx.getConfig().getMaxRequestRetries(); retries++) {
             try {
-                return resolveDfs0(loc, request);
+                return resolveDfs0(loc, request, true);
             } catch (final SmbException smbe) {
                 // The connection may have been dropped?
                 if (smbe.getNtStatus() != NtStatus.NT_STATUS_NOT_FOUND && !(smbe.getCause() instanceof TransportException)) {
@@ -833,12 +833,21 @@ class SmbTreeConnection {
         return loc;
     }
 
-    private SmbResourceLocator resolveDfs0(final SmbResourceLocatorImpl loc, final RequestWithPath request) throws CIFSException {
+    private SmbResourceLocator resolveDfs0(final SmbResourceLocatorImpl loc, final RequestWithPath request, final boolean mayReconnect)
+            throws CIFSException {
         try (SmbTreeHandleImpl th = connectWrapException(loc);
                 SmbSessionImpl session = th.getSession();
                 SmbTransportImpl transport = session.getTransport();
                 SmbTreeImpl t = getTree()) {
             transport.ensureConnected();
+
+            // connecting, here or for an attempt that failed, may have moved the location, and the request has to follow
+            // whether or not this tree is marked as in DFS; a share that is itself in DFS is sent the full path
+            if (request != null && request.getPath() != null && loc.getDfsReferral() != null && isOnReferredShare(loc, session, t)) {
+                final String path = loc.handleDFSReferral(loc.getDfsReferral(), request.getPath());
+                request.setPath(path);
+                setReferredPath(loc, request, path);
+            }
 
             final String rpath = request != null ? request.getPath() : loc.getUNCPath();
             final String rfullpath =
@@ -851,12 +860,6 @@ class SmbTreeConnection {
                 if (isOnReferredShare(loc, session, t)) {
                     // the location is already on this tree: the referrals recorded on it are keyed by the paths of
                     // others, and applying one would cut a link's length off a path that does not contain the link
-                    if (rpath != null && request != null && loc.getDfsReferral() != null) {
-                        final String path = loc.handleDFSReferral(loc.getDfsReferral(), rpath);
-                        request.setPath(path);
-                        // a share that is itself in DFS is sent the full path, which connecting above may have changed
-                        setReferredPath(loc, request, path);
-                    }
                     if (!t.isDfs() || request != null && request.getPath() == null) {
                         return loc;
                     }
@@ -917,12 +920,32 @@ class SmbTreeConnection {
                     log.trace("Not in DFS");
                     return loc;
                 }
+                if (mayReconnect && loc.getDfsReferral() == null) {
+                    // the tree is one a link led to for another location, and the referral that covered this one is no
+                    // longer kept: ask from the URL again, and the server says which link the path is under
+                    connectFromUrl(loc);
+                    // connecting may have found a referral after all, and then the path has to follow it
+                    return resolveDfs0(loc, request, false);
+                }
                 if (log.isDebugEnabled()) {
                     log.debug("No referral available for  " + rfullpath);
                 }
                 throw new CIFSException("No referral but in domain DFS " + rfullpath);
             }
 
+        }
+    }
+
+    /* Connects what the URL names, leaving the current tree connected, as other locations may be using it. */
+    private synchronized void connectFromUrl(final SmbResourceLocatorImpl loc) throws CIFSException {
+        switchTree(null);
+        try {
+            connectHost(loc, loc.getServer()).close();
+        } catch (final CIFSException e) {
+            // as it is: the caller retries a lost connection and tells a refused login apart by its type
+            throw e;
+        } catch (final IOException e) {
+            throw new CIFSException("Failed to connect to " + loc.getServer(), e);
         }
     }
 

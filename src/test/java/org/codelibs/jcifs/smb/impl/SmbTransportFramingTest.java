@@ -16,6 +16,7 @@
 package org.codelibs.jcifs.smb.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.when;
 
@@ -23,7 +24,9 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.lang.reflect.Field;
+import java.net.SocketException;
 import java.util.Arrays;
 import java.util.concurrent.Semaphore;
 
@@ -40,6 +43,7 @@ import org.codelibs.jcifs.smb.internal.smb2.ServerMessageBlock2Response;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2SigningDigest;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2WriteRequest;
 import org.codelibs.jcifs.smb.util.Encdec;
+import org.codelibs.jcifs.smb.util.transport.TransportException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -121,6 +125,40 @@ class SmbTransportFramingTest {
         final int length = (frame[1] & 0xFF) << 16 | (frame[2] & 0xFF) << 8 | frame[3] & 0xFF;
         assertEquals(0, frame[0], "a session message starts with a zero type byte");
         assertEquals(65536, length, "the session message length is 24 bits wide, so 65536 must survive it intact");
+    }
+
+    @Test
+    @DisplayName("a write that the socket refuses is reported as a lost connection, which a caller retries")
+    void refusedWriteIsATransportFailure() throws Exception {
+        final SocketException refused = new SocketException("Socket closed");
+        set("out", new OutputStream() {
+            @Override
+            public void write(final int b) throws IOException {
+                throw refused;
+            }
+        });
+
+        final TransportException failure =
+                assertThrows(TransportException.class, () -> this.transport.doSend(new Smb2EchoRequest(this.configuration)));
+
+        assertSame(refused, failure.getCause());
+    }
+
+    @Test
+    @DisplayName("an encrypted request whose session went with the connection is reported as a lost connection")
+    void encryptedRequestOfADroppedSessionIsATransportFailure() throws Exception {
+        final Smb2EchoRequest request = new Smb2EchoRequest(this.configuration);
+        request.setSessionId(1);
+        request.setEncrypt(true);
+
+        try (SmbTransportImpl gone = new SmbTransportImpl(this.cifsContext, this.address, 445, null, 0, false) {
+            @Override
+            public boolean isDisconnected() {
+                return true;
+            }
+        }) {
+            assertThrows(TransportException.class, () -> gone.doSend(request));
+        }
     }
 
     private static byte[] frame(final int size, final int mid, final boolean smb2) {

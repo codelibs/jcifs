@@ -16,6 +16,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -287,12 +288,74 @@ class SmbTreeConnectionTest {
     }
 
     @Test
-    @DisplayName("ensureDFSResolved rejects a path on the same share name of another server")
-    void ensureDFSResolved_pathOnAnotherServer_rejected() throws Exception {
+    @DisplayName("ensureDFSResolved leaves the same share name of another server and connects what the URL names")
+    void ensureDFSResolved_pathOnAnotherServer_connectsTheUrl() throws Exception {
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/file"));
+        final SmbTreeImpl tree = mock(SmbTreeImpl.class);
+        final SmbTreeConnection c = referredConnection(loc, tree, "share", "elsewhere");
+        connectsTo(c, loc, mock(SmbTreeImpl.class));
+
+        assertSame(loc, c.ensureDFSResolved(loc, pathRequest()));
+
+        verify(c).connectHost(loc, "server");
+        // the tree of the other server is not disconnected, as others may be using it
+        verify(tree, never()).treeDisconnect(anyBoolean(), anyBoolean());
+    }
+
+    @Test
+    @DisplayName("a request follows the referral of the tree that connecting from the URL leads to")
+    void ensureDFSResolved_urlConnectionIsReferred_adjustsTheRequest() throws Exception {
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/link/file"));
+        final SmbTreeConnection c = referredConnection(loc, "share", "elsewhere");
+        // as when a referral is kept between resolving, which found none, and connecting
+        final DfsReferralData referral = linkReferral("other", "target");
+        final SmbTreeImpl led = mock(SmbTreeImpl.class);
+        when(led.isInDomainDfs()).thenReturn(true);
+        when(led.getShare()).thenReturn("target");
+        when(led.getTreeReferral(anyString())).thenReturn(referral);
+        connectsTo(c, loc, led);
+        final SmbComNTCreateAndX request = pathRequest();
+        when(request.getPath()).thenReturn("\\link\\file");
+
+        c.ensureDFSResolved(loc, request);
+
+        verify(request).setPath("\\file");
+    }
+
+    @Test
+    @DisplayName("ensureDFSResolved connects from the URL only once before it gives up")
+    void ensureDFSResolved_stillNoReferral_fails() throws Exception {
         final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/file"));
         final SmbTreeConnection c = referredConnection(loc, "share", "elsewhere");
+        final SmbTreeImpl still = mock(SmbTreeImpl.class);
+        when(still.isInDomainDfs()).thenReturn(true);
+        when(still.getShare()).thenReturn("share");
+        connectsTo(c, loc, still);
 
         assertThrows(CIFSException.class, () -> c.ensureDFSResolved(loc, pathRequest()));
+
+        verify(c).connectHost(loc, "server");
+    }
+
+    @Test
+    @DisplayName("a failure to connect from the URL is reported as it is")
+    void ensureDFSResolved_urlRefusesTheCredentials_reportsThat() throws Exception {
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/file"));
+        final SmbTreeConnection c = referredConnection(loc, "share", "elsewhere");
+        final SmbAuthException refused = new SmbAuthException("refused");
+        doThrow(refused).when(c).connectHost(loc, "server");
+
+        assertSame(refused, assertThrows(CIFSException.class, () -> c.ensureDFSResolved(loc, pathRequest())));
+    }
+
+    /** Makes connecting the URL's server put the given tree on the connection. */
+    private static void connectsTo(final SmbTreeConnection c, final SmbResourceLocatorImpl loc, final SmbTreeImpl tree) throws Exception {
+        when(tree.acquire()).thenReturn(tree);
+        when(tree.acquire(false)).thenReturn(tree);
+        doAnswer(invocation -> {
+            setTree(c, tree);
+            return mock(SmbTreeHandleImpl.class);
+        }).when(c).connectHost(loc, "server");
     }
 
     @Test
@@ -332,6 +395,23 @@ class SmbTreeConnectionTest {
         c.send(loc, request, null, EnumSet.noneOf(RequestParam.class));
 
         verify(request).setFullUNCPath(null, null, "\\other\\share\\file");
+    }
+
+    @Test
+    @DisplayName("a request follows a moved location onto a tree that is not marked as in DFS")
+    void ensureDFSResolved_movedLocationOnAnUnmarkedTree_adjustsTheRequest() throws Exception {
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/link/file"));
+        final SmbTreeImpl tree = mock(SmbTreeImpl.class);
+        final SmbTreeConnection c = referredConnection(loc, tree, "share", "other");
+        // as a tree connected again for a location that had already been moved
+        when(tree.isInDomainDfs()).thenReturn(false);
+        loc.handleDFSReferral(linkReferral("other", "share"), null);
+        final SmbComNTCreateAndX request = pathRequest();
+        when(request.getPath()).thenReturn("\\link\\file");
+
+        c.ensureDFSResolved(loc, request);
+
+        verify(request).setPath("\\file");
     }
 
     @Test
