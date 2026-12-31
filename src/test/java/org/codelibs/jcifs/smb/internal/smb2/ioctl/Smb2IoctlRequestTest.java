@@ -404,4 +404,17 @@ class Smb2IoctlRequestTest {
         int encodedControlCode = (buffer[4] & 0xFF) | ((buffer[5] & 0xFF) << 8) | ((buffer[6] & 0xFF) << 16) | ((buffer[7] & 0xFF) << 24);
         assertEquals(testControlCode, encodedControlCode);
     }
+
+    @Test
+    @DisplayName("a transaction buffer above 64 KiB asks for no more than one credit covers")
+    void defaultOutputSizeStaysWithinOneCredit() {
+        when(mockConfig.getTransactionBufferSize()).thenReturn(1048576);
+        final Smb2IoctlRequest ioctl = new Smb2IoctlRequest(mockConfig, Smb2IoctlRequest.FSCTL_SRV_REQUEST_RESUME_KEY, new byte[16]);
+        final byte[] buffer = new byte[256];
+        ioctl.writeBytesWireFormat(buffer, 0);
+
+        // MaxOutputResponse is at offset 44 of the request structure
+        final int size = org.codelibs.jcifs.smb.internal.util.SMBUtil.readInt4(buffer, 44);
+        assertTrue(size > 0 && size <= 65536, "asked for " + size + " bytes");
+    }
 }
