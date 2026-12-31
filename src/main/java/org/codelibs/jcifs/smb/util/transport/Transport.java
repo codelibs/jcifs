@@ -402,6 +402,10 @@ public abstract class Transport implements Runnable, AutoCloseable {
         Request curReq = request;
         while (curResp != null) {
             synchronized (curResp) {
+                // the connection may have failed before the caller got here, and then nothing is left to wake a wait
+                if (curResp.getException() != null) {
+                    throw new TransportException(this.name + " error reading response to " + curReq, curResp.getException());
+                }
                 if (!curResp.isReceived()) {
                     if (timeout > 0) {
                         curResp.wait(timeout);
@@ -544,9 +548,12 @@ public abstract class Transport implements Runnable, AutoCloseable {
                     final Iterator<Entry<Long, Response>> iterator = this.response_map.entrySet().iterator();
                     while (iterator.hasNext()) {
                         final Response resp = iterator.next().getValue();
-                        resp.exception(ex);
+                        // a reply that has arrived stands, even if its caller has not taken it yet
+                        if (!resp.isReceived()) {
+                            resp.exception(ex);
+                            notified = true;
+                        }
                         iterator.remove();
-                        notified = true;
 
                     }
                     if (notified) {
