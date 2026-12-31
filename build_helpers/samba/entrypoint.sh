@@ -8,7 +8,7 @@ set -eu
 PASSWORD="${SMB_TEST_PASSWORD:-Public-Fixture-Not-A-Secret-1!}"
 DFS_TARGET_HOST="${SMB_DFS_TARGET_HOST:-localhost}"
 
-for share in share share-encrypted dfs public users testuser1private testuser2private symlinks; do
+for share in share share-encrypted dfs dfs2 public users testuser1private testuser2private symlinks; do
     mkdir -p "/srv/${share}"
     chmod 0777 "/srv/${share}"
 done
@@ -112,6 +112,25 @@ ln -sfn "msdfs:${DFS_TARGET_HOST}\\share"                              /srv/dfs/
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\users"                              /srv/dfs/link-extra
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\missing,${DFS_TARGET_HOST}\\share"  /srv/dfs/multi
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\missing"                            /srv/dfs/broken
+# Like "multi" in the other order: jcifs tries the last target first, so here the dead one.
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\share,${DFS_TARGET_HOST}\\missing"  /srv/dfs/failover
+# Links to another namespace root, which has a link of its own, and to the share
+# whose symbolic links the client resolves.
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs2"                               /srv/dfs/interlink
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs"                                /srv/dfs/samename
+# The same again under a name as long as "link", so that a path cut by the wrong one of the two still names a file.
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs"                                /srv/dfs/same
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs2"                               /srv/dfs/root
+# The address DfsReconnectIT's relay listens on, which it also reaches the namespace by.
+ln -sfn "msdfs:127.0.0.1\\share"                                        /srv/dfs2/back
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\share"                              /srv/dfs2/link
+# Links whose targets cannot be used: one refuses the test account, one names a server that does not exist, with a share
+# named like the root the link is on. Their names are as long as "interlink", the link that leads to that root.
+ln -sfn "msdfs:nohost.invalid\\dfs2"                                     /srv/dfs2/elsewhere
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\testuser2private"                   /srv/dfs2/forbidden
+# As "failover", to another namespace root, where the request after the switch has to name the target that answered.
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs2,${DFS_TARGET_HOST}\\missing"   /srv/dfs/failoverroot
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\symlinks"                           /srv/dfs/symlinks
 
 testparm --suppress-prompt >/dev/null
 

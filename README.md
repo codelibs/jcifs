@@ -442,7 +442,7 @@ This is what the nightly `SMB integration tests (Windows)` workflow does on a
 | `JCIFS_IT_USER`, `JCIFS_IT_PASSWORD`, `JCIFS_IT_DOMAIN` | credentials |
 | `JCIFS_IT_SHARE`, `JCIFS_IT_SHARE_ENCRYPTED`, `JCIFS_IT_DFS_ROOT`, `JCIFS_IT_SHARE_SYMLINKS` | share names |
 | `JCIFS_IT_REQUIRED` | `true` makes a missing environment a failure instead of a skip |
-| `JCIFS_IT_DIALECT` | pins the whole suite to one SMB2/SMB3 dialect, e.g. `SMB300` |
+| `JCIFS_IT_DIALECT` | pins the whole suite to one dialect, e.g. `SMB300` |
 
 Before any test runs, a preflight check confirms the server is configured the way
 the tests assume - in particular that the encrypted share really does reject a
@@ -462,7 +462,7 @@ JCIFS_IT_DIALECT=SMB300 mvn verify
 ```
 
 CI does this as a matrix: SMB 2.0.2, 3.0 and 3.0.2 on every pull request and the
-full range nightly against Windows, and SMB 2.0.2 through 3.1.1 against Samba. A test of a
+full range nightly against Windows, and SMB1 through 3.1.1 against Samba. A test of a
 feature the pinned dialect cannot reach - encryption below SMB 3.0, say - carries
 `@RequiresDialect` and skips rather than failing; the skips are listed in the job
 summary.
@@ -471,8 +471,8 @@ Individual tests can sweep dialects on their own with `@DialectMatrix` (SMB 2.0.
 through 3.1.1) or `@Smb3Matrix` (SMB 3.0, 3.0.2 and 3.1.1), taking the dialect as
 a parameter and building their context with `contextFor(dialect)`.
 
-SMB1 is out of scope for the integration suite, which negotiates SMB2 and above;
-SMB1 is covered by the unit tests.
+The Samba server the suite starts accepts SMB1 only when the run is pinned to
+`SMB1`; tests of what SMB1 does not offer are skipped then.
 
 ## Contributing
 

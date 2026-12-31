@@ -15,6 +15,7 @@
  */
 package org.codelibs.jcifs.smb.it;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -117,6 +118,33 @@ class EnumerationReconnectIT extends AbstractSmbIT {
             });
         }
         assertDroppedMidListing(seen[0]);
+    }
+
+    @Test
+    @DisplayName("closing a listing whose connection dropped does not cut off a later one")
+    void closingADroppedListingLeavesALaterOneAlone() throws Exception {
+        final CIFSContext context = pagedContext();
+        createDirectoryOfFiles(context);
+
+        try (TcpRelay relay = TcpRelay.to(server().host(), server().port());
+                SmbFile first = new SmbFile(relayUrl(relay), context);
+                SmbFile second = new SmbFile(relayUrl(relay), context)) {
+            final CloseableIterator<SmbResource> abandoned = first.children();
+            abandoned.next().close();
+            relay.dropConnections();
+
+            int seen = 0;
+            try (CloseableIterator<SmbResource> it = second.children()) {
+                it.next().close();
+                seen++;
+                abandoned.close();
+                while (it.hasNext()) {
+                    it.next().close();
+                    seen++;
+                }
+            }
+            assertEquals(FILE_COUNT, seen);
+        }
     }
 
     /**

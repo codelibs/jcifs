@@ -33,6 +33,7 @@ import org.codelibs.jcifs.smb.DialectVersion;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.internal.smb2.ServerMessageBlock2;
 import org.codelibs.jcifs.smb.internal.util.SMBUtil;
+import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.codelibs.jcifs.smb.it.env.TcpRelay;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -53,6 +54,8 @@ class EmptyFinalTokenIT extends AbstractSmbIT {
     private static final int SECURITY_BUFFER_OFFSET = 68;
     private static final int SECURITY_BUFFER_LENGTH = 70;
 
+    // looks at SMB2 messages
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("a raw NTLM logon accepts the final reply without a token")
     void rawNtlmLogonWorks() throws Exception {

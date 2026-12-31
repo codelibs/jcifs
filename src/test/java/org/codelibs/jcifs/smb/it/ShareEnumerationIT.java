@@ -46,7 +46,7 @@ import org.junit.jupiter.api.Test;
  * <p>
  * Server and workgroup enumeration - a URL with no host - is deliberately absent:
  * it is SMB1 only and throws {@code SmbUnsupportedOperationException} under the
- * SMB2 floor this suite negotiates.
+ * SMB2 floor this suite negotiates unless it is pinned to SMB1.
  * </p>
  */
 class ShareEnumerationIT extends AbstractSmbIT {

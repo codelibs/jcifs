@@ -29,6 +29,7 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketException;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedList;
@@ -74,8 +75,10 @@ import org.codelibs.jcifs.smb.internal.smb1.trans.SmbComTransactionResponse;
 import org.codelibs.jcifs.smb.internal.smb1.trans2.Trans2GetDfsReferral;
 import org.codelibs.jcifs.smb.internal.smb1.trans2.Trans2GetDfsReferralResponse;
 import org.codelibs.jcifs.smb.internal.smb2.CreditAdjustableRequest;
+import org.codelibs.jcifs.smb.internal.smb2.RequestWithFileId;
 import org.codelibs.jcifs.smb.internal.smb2.ServerMessageBlock2;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2TransformHeader;
+import org.codelibs.jcifs.smb.internal.smb2.create.Smb2CreateRequest;
 import org.codelibs.jcifs.smb.internal.util.SMBUtil;
 import org.codelibs.jcifs.smb.internal.smb2.ServerMessageBlock2Request;
 import org.codelibs.jcifs.smb.internal.smb2.ServerMessageBlock2Response;
@@ -1028,11 +1031,16 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                  * "NBSS Continuation Message" frame according to WireShark
                  */
 
-                if (smb instanceof final ServerMessageBlock2 smb2Message && smb2Message.isEncrypt()) {
-                    writeEncrypted(smb2Message, buffer, n);
-                } else {
-                    this.out.write(buffer, 0, 4 + n);
-                    this.out.flush();
+                try {
+                    if (smb instanceof final ServerMessageBlock2 smb2Message && smb2Message.isEncrypt()) {
+                        writeEncrypted(smb2Message, buffer, n);
+                    } else {
+                        this.out.write(buffer, 0, 4 + n);
+                        this.out.flush();
+                    }
+                } catch (final SocketException e) {
+                    // the message did not go out whole, so this is a lost connection like any other to retry
+                    throw new TransportException("Failed to send on " + this.name, e);
                 }
             }
         } finally {
@@ -1055,7 +1063,9 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
         final long sessionId = message.getSessionId();
         final SmbSessionImpl session = getSessionById(sessionId);
         if (session == null) {
-            throw new IOException("Cannot encrypt request for unknown session 0x" + Long.toHexString(sessionId));
+            final String unknown = "Cannot encrypt request for unknown session 0x" + Long.toHexString(sessionId);
+            // the sessions go with the connection, so on a lost one this is that loss
+            throw isDisconnected() ? new TransportException(unknown) : new IOException(unknown);
         }
         final Smb2EncryptionContext encryptionContext = session.getEncryptionContext();
         if (encryptionContext == null) {
@@ -1089,8 +1099,8 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
 
         CommonServerMessageBlockRequest curHead = request;
 
-        // Samba 3.6.5 returns invalid signatures on compound replies, including CREATE/CLOSE and
-        // QUERY_INFO/CLOSE. Send each command separately on signed SMB 2.0.2 and verify every reply.
+        // Samba 3.6 before 3.6.13 signs only the last reply of a compound (Samba bug 9585). SMB 2.0.2 is all
+        // it speaks, so send each command of a signed 2.0.2 chain on its own and verify every reply.
         final boolean splitSigned202 = this.negotiated instanceof final Smb2NegotiateResponse nego
                 && nego.getSelectedDialect() == DialectVersion.SMB202 && request.getDigest() != null;
 
@@ -1100,121 +1110,124 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
             maxSize -= Smb2TransformHeader.TRANSFORM_HEADER_SIZE;
         }
 
-        while (curHead != null) {
-            CommonServerMessageBlockRequest nextHead = null;
-            int totalSize = 0;
-            CommonServerMessageBlockRequest last = null;
-            CommonServerMessageBlockRequest chain = curHead;
-            while (chain != null) {
-                final int size = chain.size();
-                final int cost = chain.getCreditCost();
-                final CommonServerMessageBlockRequest next = chain.getNext();
-                if (log.isTraceEnabled()) {
-                    log.trace(String.format("%s costs %d avail %d (%s)", chain.getClass().getName(), cost, this.credits.availablePermits(),
-                            this.name));
-                }
-                final boolean canChain = next == null || (!splitSigned202 && chain.allowChain(next));
-                if (canChain && totalSize + size < maxSize && this.credits.tryAcquire(cost)) {
-                    totalSize += size;
-                    last = chain;
-                    chain = next;
-                } else if (last == null && totalSize + size > maxSize) {
-                    throw new SmbException(String.format("Request size %d exceeds allowable size %d: %s", size, maxSize, chain));
-                } else if (last == null) {
-                    // don't have enough credits/space for the first request, block until available
-                    // for space there is nothing we can do, callers need to make sure that a single message fits
-
-                    try {
-                        // A server can grant fewer credits than one full read or write needs, and waiting for
-                        // the full cost then never succeeds. So whenever the full cost is not available, take
-                        // what there is - at least one credit - and shorten the transfer to it. The caller
-                        // carries on with the rest.
-                        final CreditAdjustableRequest adjustable =
-                                chain == request && next == null && chain instanceof final CreditAdjustableRequest c
-                                        && c.getCreditCharge() > 1 && c.isCreditAdjustmentAllowed() ? c : null;
-                        final int required = adjustable == null ? cost : 1;
-                        if (params.contains(RequestParam.NO_TIMEOUT)) {
-                            this.credits.acquire(required);
-                        } else if (!this.credits.tryAcquire(required, getResponseTimeout(chain), TimeUnit.MILLISECONDS)) {
-                            throw new SmbException("Failed to acquire credits in time");
-                        }
-                        if (adjustable != null) {
-                            // Reserve any extras without blocking while holding the first credit.
-                            int extra = Math.min(cost - 1, this.credits.availablePermits());
-                            while (extra > 0 && !this.credits.tryAcquire(extra)) {
-                                extra = Math.min(extra - 1, this.credits.availablePermits());
-                            }
-                            adjustable.limitToCredits(1 + extra);
-                        }
+        // sending in parts cuts the chain apart, and whoever sends the request again needs it whole
+        final List<CommonServerMessageBlockRequest> parts = new ArrayList<>();
+        for (CommonServerMessageBlockRequest part = request; part != null; part = part.getNext()) {
+            parts.add(part);
+        }
+        try {
+            while (curHead != null) {
+                CommonServerMessageBlockRequest nextHead = null;
+                int totalSize = 0;
+                CommonServerMessageBlockRequest last = null;
+                CommonServerMessageBlockRequest chain = curHead;
+                while (chain != null) {
+                    final int size = chain.size();
+                    final int cost = chain.getCreditCost();
+                    final CommonServerMessageBlockRequest next = chain.getNext();
+                    if (log.isTraceEnabled()) {
+                        log.trace(String.format("%s costs %d avail %d (%s)", chain.getClass().getName(), cost,
+                                this.credits.availablePermits(), this.name));
+                    }
+                    final boolean canChain = next == null || (!splitSigned202 && chain.allowChain(next));
+                    if (canChain && totalSize + size < maxSize && this.credits.tryAcquire(cost)) {
                         totalSize += size;
-                        // split off first request
+                        last = chain;
+                        chain = next;
+                    } else if (last == null && totalSize + size > maxSize) {
+                        throw new SmbException(String.format("Request size %d exceeds allowable size %d: %s", size, maxSize, chain));
+                    } else if (last == null) {
+                        // don't have enough credits/space for the first request, block until available
+                        // for space there is nothing we can do, callers need to make sure that a single message fits
 
-                        synchronized (chain) {
-                            final CommonServerMessageBlockRequest snext = chain.split();
-                            nextHead = snext;
-                            if (log.isDebugEnabled() && snext != null) {
-                                log.debug("Insufficient credits, send only first " + chain + " next is " + snext);
+                        try {
+                            // A server can grant fewer credits than one full read or write needs, and waiting for
+                            // the full cost then never succeeds. So whenever the full cost is not available, take
+                            // what there is - at least one credit - and shorten the transfer to it. The caller
+                            // carries on with the rest.
+                            final CreditAdjustableRequest adjustable =
+                                    chain == request && next == null && chain instanceof final CreditAdjustableRequest c
+                                            && c.getCreditCharge() > 1 && c.isCreditAdjustmentAllowed() ? c : null;
+                            final int required = adjustable == null ? cost : 1;
+                            // nothing grants a credit on a lost connection: go without one, and let sending report the loss
+                            if (isConnectionLost()) {
+                                log.debug("Not waiting for credits on a lost connection");
+                            } else if (params.contains(RequestParam.NO_TIMEOUT)) {
+                                this.credits.acquire(required);
+                            } else if (!this.credits.tryAcquire(required, getResponseTimeout(chain), TimeUnit.MILLISECONDS)) {
+                                throw new SmbException("Failed to acquire credits in time");
                             }
+                            if (adjustable != null) {
+                                // Reserve any extras without blocking while holding the first credit.
+                                int extra = Math.min(cost - 1, this.credits.availablePermits());
+                                while (extra > 0 && !this.credits.tryAcquire(extra)) {
+                                    extra = Math.min(extra - 1, this.credits.availablePermits());
+                                }
+                                adjustable.limitToCredits(1 + extra);
+                            }
+                            totalSize += size;
+                            // split off first request
+
+                            synchronized (chain) {
+                                final CommonServerMessageBlockRequest snext = chain.split();
+                                nextHead = snext;
+                                if (log.isDebugEnabled() && snext != null) {
+                                    log.debug("Insufficient credits, send only first " + chain + " next is " + snext);
+                                }
+                            }
+                            break;
+                        } catch (final InterruptedException e) {
+                            final InterruptedIOException ie = new InterruptedIOException("Interrupted while acquiring credits");
+                            ie.initCause(e);
+                            throw ie;
+                        }
+                    } else {
+                        // not enough credits available or too big, split
+                        if (log.isDebugEnabled()) {
+                            log.debug("Not enough credits, split at " + last);
+                        }
+                        synchronized (last) {
+                            nextHead = last.split();
                         }
                         break;
-                    } catch (final InterruptedException e) {
-                        final InterruptedIOException ie = new InterruptedIOException("Interrupted while acquiring credits");
-                        ie.initCause(e);
-                        throw ie;
                     }
-                } else {
-                    // not enough credits available or too big, split
-                    if (log.isDebugEnabled()) {
-                        log.debug("Not enough credits, split at " + last);
-                    }
-                    synchronized (last) {
-                        nextHead = last.split();
-                    }
-                    break;
                 }
-            }
 
-            // Request at least the cost of the commands actually sent, including after a split.
-            int n = 0;
-            int totalCost = 0;
-            for (CommonServerMessageBlockRequest part = curHead; part != null; part = part.getNext()) {
-                n++;
-                totalCost += part.getCreditCost();
-            }
-            final int reqCredits = Math.max(totalCost, this.desiredCredits - this.credits.availablePermits() - n + 1);
-            if (log.isTraceEnabled()) {
-                log.trace("Request credits " + reqCredits);
-            }
-            curHead.setRequestCredits(reqCredits);
+                // Request at least the cost of the commands actually sent, including after a split.
+                int n = 0;
+                int totalCost = 0;
+                for (CommonServerMessageBlockRequest part = curHead; part != null; part = part.getNext()) {
+                    n++;
+                    totalCost += part.getCreditCost();
+                }
+                final int reqCredits = Math.max(totalCost, this.desiredCredits - this.credits.availablePermits() - n + 1);
+                if (log.isTraceEnabled()) {
+                    log.trace("Request credits " + reqCredits);
+                }
+                curHead.setRequestCredits(reqCredits);
 
-            CommonServerMessageBlockResponse resp = curHead.getResponse();
-            if (log.isTraceEnabled()) {
-                log.trace("Sending " + curHead);
-            }
-            resp = super.sendrecv(curHead, resp, params);
+                CommonServerMessageBlockResponse resp = curHead.getResponse();
+                if (log.isTraceEnabled()) {
+                    log.trace("Sending " + curHead);
+                }
+                resp = super.sendrecv(curHead, resp, params);
 
-            try {
                 if (!checkStatus(curHead, resp)) {
                     if (log.isDebugEnabled()) {
                         log.debug("Breaking on error " + resp);
                     }
                     break;
                 }
-            } catch (final SmbSymlinkException | DfsReferral redirect) {
-                // The tree retries the same request at the target. Restore the unsent tail that
-                // split() detached, or a redirected CREATE loses its directory query or CLOSE.
-                if (curHead instanceof final ServerMessageBlock2 head && nextHead instanceof final ServerMessageBlock2 tail) {
-                    head.chain(tail);
-                }
-                throw redirect;
-            }
 
-            if (nextHead != null) {
-                // Start at the first response so a second split (CREATE, QUERY_INFO, CLOSE) still
-                // supplies the file id from CREATE to CLOSE.
-                response.prepare(nextHead);
+                if (nextHead != null) {
+                    // prepare remaining
+                    // (e.g. set session/tree/fileid returned by the previous requests)
+                    resp.prepare(nextHead);
+                }
+                curHead = nextHead;
             }
-            curHead = nextHead;
+        } finally {
+            rejoin(parts);
         }
 
         if (!response.isReceived()) {
@@ -1222,6 +1235,26 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
         }
         return response;
 
+    }
+
+    /**
+     * Puts a compound request that was sent in parts back together.
+     *
+     * @param parts the requests of the chain, in the order they were chained
+     */
+    private static void rejoin(final List<CommonServerMessageBlockRequest> parts) {
+        boolean opens = false;
+        for (int i = 1; i < parts.size(); i++) {
+            opens |= parts.get(i - 1) instanceof Smb2CreateRequest;
+            if (parts.get(i - 1) instanceof final ServerMessageBlock2 previous && parts.get(i - 1).getNext() == null
+                    && parts.get(i) instanceof final ServerMessageBlock2 next) {
+                previous.chain(next);
+            }
+            // an id that a CREATE ahead of it handed on was that of a file opened by this attempt only
+            if (opens && parts.get(i) instanceof final RequestWithFileId named) {
+                named.setFileId(Smb2Constants.UNSPECIFIED_FILEID);
+            }
+        }
     }
 
     /**
@@ -1850,6 +1883,13 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
     }
 
     @Override
+    protected boolean isComplete(final Response response) {
+        // a transaction reads as received from its first part on
+        return super.isComplete(response)
+                && !(response instanceof final SmbComTransactionResponse transaction && transaction.hasMoreElements());
+    }
+
+    @Override
     protected void responseReceived(final Response response) {
         super.responseReceived(response);
         for (Response part = response; part != null; part = part.getNextResponse()) {
@@ -2421,6 +2461,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 resp.setBuffer(txbuf);
 
                 this.response_map.put(k, resp);
+                failIfLost(resp);
 
                 /*
                  * Send multiple fragments
@@ -2452,7 +2493,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                             if (log.isTraceEnabled()) {
                                 log.trace("Wait returned " + isDisconnected());
                             }
-                            if (isDisconnected()) {
+                            if (isDisconnected() && !isComplete(resp)) {
                                 throw new EOFException("Transport closed while waiting for result");
                             }
                         }

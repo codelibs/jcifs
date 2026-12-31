@@ -75,8 +75,13 @@ public class Smb2CreateResponse extends ServerMessageBlock2Response implements S
      */
     @Override
     public void prepare(final CommonServerMessageBlockRequest next) {
-        if (isReceived() && next instanceof RequestWithFileId) {
-            ((RequestWithFileId) next).setFileId(this.fileId);
+        if (isReceived()) {
+            // every part still to be sent works on this file, and one sent on its own cannot take the id from another
+            for (CommonServerMessageBlockRequest part = next; part != null; part = part.getNext()) {
+                if (part instanceof final RequestWithFileId named) {
+                    named.setFileId(this.fileId);
+                }
+            }
         }
         super.prepare(next);
     }

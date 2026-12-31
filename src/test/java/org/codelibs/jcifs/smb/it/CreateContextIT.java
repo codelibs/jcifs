@@ -25,11 +25,13 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.DialectVersion;
 import org.codelibs.jcifs.smb.SmbConstants;
 import org.codelibs.jcifs.smb.impl.SmbCreateContextProbe;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.internal.smb2.create.CreateContextRequest;
 import org.codelibs.jcifs.smb.internal.util.SMBUtil;
+import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -45,6 +47,7 @@ import org.junit.jupiter.api.Test;
  * and one without in either position.
  * </p>
  */
+@RequiresDialect(DialectVersion.SMB202)
 class CreateContextIT extends AbstractSmbIT {
 
     private static final int SMB2_HEADER_LENGTH = 64;

@@ -72,7 +72,7 @@ import org.testcontainers.images.builder.Transferable;
  * NTLM handshake. One server requires signing and one does not: they treat unusual logons differently.
  *
  * <p>
- * The rest of the suite does not speak SMB1, so this class starts its own two servers from the same image.
+ * The shared server does not normally accept SMB1, so this class starts its own two servers from the same image.
  * </p>
  */
 @RequiresBackend(SmbBackend.SAMBA)

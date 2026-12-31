@@ -169,6 +169,8 @@ class StalledReplyIT extends AbstractSmbIT {
      * with STATUS_PENDING before it answers, and other reads may be answered first.
      * </p>
      */
+    // alters SMB2 messages
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("a late unsigned error reply does not drop the connection")
     void lateUnsignedErrorReplyKeepsTheConnection() throws Exception {

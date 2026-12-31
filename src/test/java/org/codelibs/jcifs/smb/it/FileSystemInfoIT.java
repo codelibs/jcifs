@@ -24,6 +24,7 @@ import org.codelibs.jcifs.smb.DialectVersion;
 import org.codelibs.jcifs.smb.SmbConstants;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.it.env.DialectMatrix;
+import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -66,6 +67,7 @@ class FileSystemInfoIT extends AbstractSmbIT {
         }
     }
 
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("a file reports a non-zero index that survives a rename")
     void fileReportsAnIndexThatSurvivesARename() throws Exception {
@@ -81,6 +83,7 @@ class FileSystemInfoIT extends AbstractSmbIT {
         assertEquals(before, renamed.fileIndex(), "renaming a file should not change the identity the server reports for it");
     }
 
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("two different files report different indexes")
     void differentFilesReportDifferentIndexes() throws Exception {

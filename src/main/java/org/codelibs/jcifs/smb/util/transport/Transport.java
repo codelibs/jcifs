@@ -109,6 +109,9 @@ public abstract class Transport implements Runnable, AutoCloseable {
     protected String name = "Transport" + id++;
     private volatile Thread thread;
     private volatile TransportException te;
+    /** The receiver that gave its connection up, and why. It stays the current one until another connection is made. */
+    private volatile Thread lostReceiver;
+    private volatile Exception lossCause;
     private final TransportConnector connector = new TransportConnector();
 
     /**
@@ -377,6 +380,7 @@ public abstract class Transport implements Runnable, AutoCloseable {
 
             curResp.setMid(k);
             this.response_map.put(k, curResp);
+            failIfLost(curResp);
 
             final Request next = curReq.getNext();
             if (next == null) {
@@ -402,14 +406,19 @@ public abstract class Transport implements Runnable, AutoCloseable {
         Request curReq = request;
         while (curResp != null) {
             synchronized (curResp) {
+                // The connection, or the decoding of the reply, may have failed before the caller got here, and then
+                // nothing is left to wake a wait. A failed SMB2 reply also reads as received.
+                if (curResp.getException() != null) {
+                    throw new TransportException(this.name + " error reading response to " + curReq, curResp.getException());
+                }
                 if (!curResp.isReceived()) {
-                    // the receiver may have failed to decode the reply before anyone was waiting for it
-                    if (curResp.getException() != null) {
-                        throw new TransportException(this.name + " error reading response to " + curReq, curResp.getException());
-                    }
                     if (timeout > 0) {
                         curResp.wait(timeout);
                         if (!curResp.isReceived() && handleIntermediate(curReq, curResp)) {
+                            continue;
+                        }
+                        // a reply that has arrived stands, whatever has happened to the connection since
+                        if (curResp.isReceived()) {
                             continue;
                         }
 
@@ -433,7 +442,7 @@ public abstract class Transport implements Runnable, AutoCloseable {
                     }
 
                     curResp.wait();
-                    if (handleIntermediate(curReq, curResp)) {
+                    if (handleIntermediate(curReq, curResp) || curResp.isReceived()) {
                         continue;
                     }
                     if (log.isDebugEnabled()) {
@@ -504,11 +513,6 @@ public abstract class Transport implements Runnable, AutoCloseable {
                         throw e;
                     }
                     if (key == null) {
-                        synchronized (this) {
-                            for (final Response response : this.response_map.values()) {
-                                response.error();
-                            }
-                        }
                         throw new IOException("end of stream");
                     }
 
@@ -536,6 +540,12 @@ public abstract class Transport implements Runnable, AutoCloseable {
                     log.debug("recv failed", ex);
                 }
 
+                // Session setup and tree connect wait for their replies while holding this transport, so they have to be
+                // told of the loss before it is locked to tear the connection down
+                if (!timeout) {
+                    failPending(ex);
+                }
+
                 synchronized (this) {
                     try {
                         disconnect(!timeout, false);
@@ -549,9 +559,12 @@ public abstract class Transport implements Runnable, AutoCloseable {
                     final Iterator<Entry<Long, Response>> iterator = this.response_map.entrySet().iterator();
                     while (iterator.hasNext()) {
                         final Response resp = iterator.next().getValue();
-                        resp.exception(ex);
+                        // a reply that has arrived stands, even if its caller has not taken it yet
+                        if (!isComplete(resp)) {
+                            resp.exception(ex);
+                            notified = true;
+                        }
                         iterator.remove();
-                        notified = true;
 
                     }
                     if (notified) {
@@ -564,6 +577,49 @@ public abstract class Transport implements Runnable, AutoCloseable {
             }
         }
 
+    }
+
+    /**
+     * Whether the receiver of the current connection has given up, so that nothing more arrives on it.
+     *
+     * @return true if the connection is lost
+     */
+    protected final boolean isConnectionLost() {
+        final Thread lost = this.lostReceiver;
+        return lost != null && lost == this.thread;
+    }
+
+    /**
+     * Fails a response that has just been registered if the receiver gave up before there was anything here for
+     * it to tell.
+     *
+     * @param response the response of a request about to be sent
+     */
+    protected final void failIfLost(final Response response) {
+        if (isConnectionLost()) {
+            response.exception(this.lossCause);
+        }
+    }
+
+    /** Fails what is waited for, and what will be, on the connection that the calling receiver served. */
+    private void failPending(final Exception cause) {
+        this.lossCause = cause;
+        this.lostReceiver = Thread.currentThread();
+        for (final Response response : this.response_map.values()) {
+            if (!isComplete(response)) {
+                response.exception(cause);
+            }
+        }
+    }
+
+    /**
+     * Whether a reply has arrived in full, so that losing the connection takes nothing from its caller.
+     *
+     * @param response the response of a request that is still waited for
+     * @return whether the response is complete
+     */
+    protected boolean isComplete(final Response response) {
+        return response.isReceived();
     }
 
     /*

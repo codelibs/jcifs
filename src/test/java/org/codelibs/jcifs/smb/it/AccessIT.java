@@ -27,8 +27,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.DialectVersion;
 import org.codelibs.jcifs.smb.impl.SmbException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
+import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -110,6 +112,8 @@ class AccessIT extends AbstractSmbIT {
         }
     }
 
+    // over SMB1 the client is not told what access it has, and answers that it has it
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("a file the account may not read reports that it cannot be read")
     void unreadableFileReportsThatItCannotBeRead() throws Exception {
@@ -119,6 +123,8 @@ class AccessIT extends AbstractSmbIT {
         }
     }
 
+    // over SMB1 the client is not told what access it has, and answers that it has it
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("a file the account may not write reports that it cannot be written")
     void readOnlyFileReportsThatItCannotBeWritten() throws Exception {

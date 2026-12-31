@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,6 +28,8 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -36,8 +40,8 @@ import org.testcontainers.images.builder.Transferable;
  * SMB1 against a server that advertises a buffer of more than 64 KiB, with client buffers configured as large.
  *
  * <p>
- * Samba does not advertise one, so a relay rewrites MaxBufferSize in its NEGOTIATE reply. The rest of the suite does
- * not speak SMB1, so this class starts its own server from the same image. It lives in this package to set the buffer
+ * Samba does not advertise one, so a relay rewrites MaxBufferSize in its NEGOTIATE reply. The shared server does
+ * not normally accept SMB1, so this class starts its own server from the same image. It lives in this package to set the buffer
  * sizes of the legacy transport, which are otherwise read from system properties once for the whole JVM.
  * </p>
  */
@@ -173,6 +177,50 @@ class Smb1LargeServerBufferIT extends AbstractSmbIT {
                 final byte[] read = new byte[text.length()];
                 raf.readFully(read);
                 assertArrayEquals(text.getBytes(StandardCharsets.UTF_8), read);
+            }
+        }
+    }
+
+    // MaxBufferSize is unsigned, so from 2 GiB up it must not be taken for a negative limit
+
+    @ParameterizedTest
+    @ValueSource(ints = { 0x80000000, 0xFFFFFFFF })
+    @DisplayName("the client transfers data intact when 2 GiB or more is advertised")
+    void clientCopesWithAnAdvertisedSizeOf2GiBOrMore(final int advertised) throws Exception {
+        final byte[] data = data();
+        final Properties props = smb1Properties();
+        // so that the write is sized by what the server advertised, as it is when packets are signed
+        props.setProperty("jcifs.client.useLargeReadWrite", "false");
+        final CIFSContext context = server().context(props);
+        try (TcpRelay relay = relay(advertised);
+                org.codelibs.jcifs.smb.impl.SmbFile file =
+                        new org.codelibs.jcifs.smb.impl.SmbFile(url(relay) + "huge-buffer.bin", context)) {
+            try (OutputStream out = file.getOutputStream()) {
+                out.write(data);
+            }
+            try (InputStream in = file.getInputStream()) {
+                assertArrayEquals(data, in.readAllBytes());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 0x80000000, 0xFFFFFFFF })
+    @DisplayName("the legacy client transfers data intact when 2 GiB or more is advertised")
+    void legacyClientCopesWithAnAdvertisedSizeOf2GiBOrMore(final int advertised) throws Exception {
+        final byte[] data = data();
+        try (TcpRelay relay = relay(advertised)) {
+            final SmbTransport transport = transport(relay);
+            try {
+                final SmbFile file = legacyFile(relay, "legacy-huge-buffer.bin");
+                try (SmbFileOutputStream out = new SmbFileOutputStream(file)) {
+                    out.write(data);
+                }
+                try (SmbFileInputStream in = new SmbFileInputStream(file)) {
+                    assertArrayEquals(data, in.readAllBytes());
+                }
+            } finally {
+                transport.disconnect(true);
             }
         }
     }

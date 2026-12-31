@@ -24,9 +24,11 @@ import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 
 import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.DialectVersion;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.impl.SmbOplockProbe;
 import org.codelibs.jcifs.smb.internal.smb2.create.Smb2CreateRequest;
+import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -41,6 +43,7 @@ import org.junit.jupiter.api.Test;
  * promptly, and its absence as that open stalling.
  * </p>
  */
+@RequiresDialect(DialectVersion.SMB202)
 class OplockBreakIT extends AbstractSmbIT {
 
     /** Comfortably below a server break timeout, comfortably above a round trip. */

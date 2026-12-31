@@ -36,14 +36,14 @@ foreach ($user in $testUsers) {
 }
 
 Write-Host 'Creating share directories'
-$shareNames = @('share', 'share-encrypted', 'dfs', 'public', 'users', 'testuser1private', 'testuser2private', 'symlinks')
+$shareNames = @('share', 'share-encrypted', 'dfs', 'dfs2', 'public', 'users', 'testuser1private', 'testuser2private', 'symlinks')
 foreach ($name in $shareNames) {
     New-Item -Path (Join-Path $Root $name) -ItemType Directory -Force | Out-Null
 }
 New-Item -Path $OutsideRoot -ItemType Directory -Force | Out-Null
 
 # Both accounts share the common directories.
-foreach ($name in @('share', 'share-encrypted', 'dfs', 'public', 'users', 'symlinks')) {
+foreach ($name in @('share', 'share-encrypted', 'dfs', 'dfs2', 'public', 'users', 'symlinks')) {
     icacls (Join-Path $Root $name) /grant 'testuser1:(OI)(CI)F' 'testuser2:(OI)(CI)F' /T /Q | Out-Null
 }
 icacls $OutsideRoot /grant 'testuser1:(OI)(CI)F' 'testuser2:(OI)(CI)F' /T /Q | Out-Null
@@ -59,7 +59,7 @@ foreach ($user in $testUsers) {
 }
 
 Write-Host 'Creating SMB shares'
-$sharedByBoth = @('share', 'dfs', 'public', 'users', 'symlinks')
+$sharedByBoth = @('share', 'dfs', 'dfs2', 'public', 'users', 'symlinks')
 foreach ($name in $sharedByBoth) {
     if (-not (Get-SmbShare -Name $name -ErrorAction SilentlyContinue)) {
         New-SmbShare -Name $name -Path (Join-Path $Root $name) -FullAccess $testUsers -EncryptData $false | Out-Null
@@ -216,6 +216,14 @@ if (Get-Command -Name Install-WindowsFeature -ErrorAction SilentlyContinue) {
         New-DfsnRoot -Path $dfsPath -TargetPath $dfsPath -Type Standalone -State Online -TargetState Online | Out-Null
     }
 
+    $dfs2Path = "\\$env:COMPUTERNAME\dfs2"
+    if (-not (Get-DfsnRoot -Path $dfs2Path -ErrorAction SilentlyContinue)) {
+        New-DfsnRoot -Path $dfs2Path -TargetPath $dfs2Path -Type Standalone -State Online -TargetState Online | Out-Null
+    }
+    if (-not (Get-DfsnFolder -Path "$dfs2Path\link" -ErrorAction SilentlyContinue)) {
+        New-DfsnFolder -Path "$dfs2Path\link" -TargetPath "\\$env:COMPUTERNAME\share" -State Online -TargetState Online | Out-Null
+    }
+
     Write-Host 'Creating DFS links'
     # "link" and "link-extra" share a prefix on purpose: unbounded prefix matching
     # in the referral code was the defect behind both #86 and #88.
@@ -223,7 +231,9 @@ if (Get-Command -Name Install-WindowsFeature -ErrorAction SilentlyContinue) {
         @{ Name = 'link'; Target = "\\$env:COMPUTERNAME\share" },
         @{ Name = 'link-extra'; Target = "\\$env:COMPUTERNAME\users" },
         @{ Name = 'multi'; Target = "\\$env:COMPUTERNAME\missing" },
-        @{ Name = 'broken'; Target = "\\$env:COMPUTERNAME\missing" }
+        @{ Name = 'broken'; Target = "\\$env:COMPUTERNAME\missing" },
+        @{ Name = 'interlink'; Target = $dfs2Path },
+        @{ Name = 'symlinks'; Target = "\\$env:COMPUTERNAME\symlinks" }
     )
     foreach ($folder in $dfsFolders) {
         $folderPath = "$dfsPath\$($folder.Name)"

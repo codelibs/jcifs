@@ -152,6 +152,19 @@ public final class TcpRelay implements AutoCloseable {
     }
 
     /**
+     * Closes one relayed connection, in both directions, leaving the others up.
+     *
+     * @param number which one, counted from 0 in the order they were accepted, since the last {@link #dropConnections()}
+     */
+    public void dropConnection(final int number) {
+        final List<Socket> pair;
+        synchronized (this.relayed) {
+            pair = new ArrayList<>(this.relayed.subList(2 * number, 2 * number + 2));
+        }
+        pair.forEach(TcpRelay::closeQuietly);
+    }
+
+    /**
      * Stops passing on what the server sends, on every connection, until {@link #releaseReplies()}.
      *
      * <p>

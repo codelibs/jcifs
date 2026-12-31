@@ -17,6 +17,8 @@
  */
 package org.codelibs.jcifs.smb.it;
 
+import org.codelibs.jcifs.smb.DialectVersion;
+import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.codelibs.jcifs.smb.util.transport.Transport;
 import java.util.List;
 import static org.codelibs.jcifs.smb.it.HttpExchange.ntlm;
@@ -122,6 +124,8 @@ class NtlmHttpIT extends AbstractSmbIT {
         }
     }
 
+    // needs NTLMv2; NtlmHttpSmb1IT covers the HTTP classes over SMB1
+    @RequiresDialect(DialectVersion.SMB202)
     @ParameterizedTest
     @EnumSource(Kind.class)
     void onlyTheRightPasswordGetsIn(final Kind kind) throws Exception {
@@ -146,6 +150,8 @@ class NtlmHttpIT extends AbstractSmbIT {
         }
     }
 
+    // needs NTLMv2; NtlmHttpSmb1IT covers the HTTP classes over SMB1
+    @RequiresDialect(DialectVersion.SMB202)
     @ParameterizedTest
     @EnumSource(Kind.class)
     void rejectedPasswordsLeaveNoSessionsBehind(final Kind kind) throws Exception {
@@ -158,6 +164,8 @@ class NtlmHttpIT extends AbstractSmbIT {
         assertTrue(HttpContexts.pooledSessions(app.context) <= 1, "sessions: " + HttpContexts.pooledSessions(app.context));
     }
 
+    // needs NTLMv2; NtlmHttpSmb1IT covers the HTTP classes over SMB1
+    @RequiresDialect(DialectVersion.SMB202)
     @ParameterizedTest
     @EnumSource(value = Kind.class, names = { "SERVLET", "FILTER" })
     void anNtlmMessageThatCannotBeForwardedLeavesTheSharedConnectionAlone(final Kind kind) throws Exception {

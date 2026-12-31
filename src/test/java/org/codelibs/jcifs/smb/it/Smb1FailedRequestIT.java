@@ -24,6 +24,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.List;
+import java.util.Collections;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -60,7 +65,7 @@ import org.testcontainers.images.builder.Transferable;
  * arriving, or the connection goes away underneath it.
  *
  * <p>
- * The rest of the suite does not speak SMB1, so this class starts its own server from the same image.
+ * The shared server does not normally accept SMB1, so this class starts its own server from the same image.
  * </p>
  */
 @RequiresBackend(SmbBackend.SAMBA)
@@ -205,6 +210,76 @@ class Smb1FailedRequestIT extends AbstractSmbIT {
         });
     }
 
+    /** A file ID belongs to the connection it was opened on, so a request naming one must not be sent on another. */
+    @Test
+    @DisplayName("a copy cut off while the times are set does not send its file ID again")
+    void cutCopyDoesNotResendItsFileId() throws Exception {
+        final CIFSContext context = smb1Context();
+        final AtomicInteger sent = new AtomicInteger();
+        try (TcpRelay relay = TcpRelay.to(samba.getHost(), samba.getMappedPort(445))) {
+            relay.inspectMessages((fromServer, message) -> {
+                // a TRANSACTION2 request whose setup word is SET_FILE_INFORMATION
+                if (!fromServer && message.length > 62 && message[4] == 0x32 && message[61] == 0x08 && message[62] == 0
+                        && sent.incrementAndGet() == 1) {
+                    relay.dropConnections();
+                }
+            });
+            final String url = "smb://" + relay.host() + ":" + relay.port() + "/" + server().share() + "/";
+            writeFile(new SmbFile(url, context), "smb1-copy-source.txt", "copied");
+
+            assertThrows(CIFSException.class,
+                    () -> new SmbFile(url + "smb1-copy-source.txt", context).copyTo(new SmbFile(url + "smb1-copy.txt", context)));
+            assertEquals(1, sent.get(), "requests naming the file ID");
+        }
+    }
+
+    /** Without the NT SMBs, which a server may not offer, other requests name the file ID. */
+    @Test
+    @DisplayName("a write without the NT SMBs cut off by a drop does not send its file ID again")
+    void cutWriteWithoutNtSmbsDoesNotResendItsFileId() throws Exception {
+        final CIFSContext context = contextWithoutNtSmbs();
+        final AtomicInteger sent = new AtomicInteger();
+        final AtomicBoolean armed = new AtomicBoolean();
+        try (TcpRelay relay = TcpRelay.to(samba.getHost(), samba.getMappedPort(445))) {
+            relay.inspectMessages((fromServer, message) -> {
+                // SMB_COM_WRITE
+                if (armed.get() && !fromServer && message[4] == 0x0B && sent.incrementAndGet() == 1) {
+                    relay.dropConnections();
+                }
+            });
+            final String url = "smb://" + relay.host() + ":" + relay.port() + "/" + server().share() + "/smb1-write.txt";
+            try (OutputStream out = new SmbFile(url, context).getOutputStream()) {
+                armed.set(true);
+                assertThrows(IOException.class, () -> out.write('x'));
+                assertEquals(1, sent.get(), "requests naming the file ID");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a seek cut off by a drop does not send its file ID again")
+    void cutSeekDoesNotResendItsFileId() throws Exception {
+        final CIFSContext context = contextWithoutNtSmbs();
+        final List<Integer> fids = new CopyOnWriteArrayList<>();
+        try (TcpRelay relay = TcpRelay.to(samba.getHost(), samba.getMappedPort(445))) {
+            relay.inspectMessages((fromServer, message) -> {
+                // SMB_COM_SEEK, which follows an open; its first parameter word is the file ID
+                if (!fromServer && message[4] == 0x12) {
+                    fids.add(message[33] & 0xFF | (message[34] & 0xFF) << 8);
+                    if (fids.size() == 1) {
+                        relay.dropConnections();
+                    }
+                }
+            });
+            final String url = "smb://" + relay.host() + ":" + relay.port() + "/" + server().share() + "/smb1-seek.txt";
+            try (OutputStream out = new SmbFile(url, context).getOutputStream()) {
+                out.write('x');
+            }
+
+            assertEquals(1, Collections.frequency(fids, fids.get(0)), "requests naming the dropped file ID, of " + fids);
+        }
+    }
+
     /** Drops the connection under a request waiting for its reply, which should then go through on a new one. */
     private void sentAgainAfterDrop(final Function<String, Request> request) throws Exception {
         final CIFSContext context = smb1Context();
@@ -278,11 +353,21 @@ class Smb1FailedRequestIT extends AbstractSmbIT {
     }
 
     private static CIFSContext smb1Context() throws CIFSException {
+        return server().context(smb1Properties());
+    }
+
+    private static CIFSContext contextWithoutNtSmbs() throws CIFSException {
+        final Properties props = smb1Properties();
+        props.setProperty("jcifs.client.useNTSmbs", "false");
+        return server().context(props);
+    }
+
+    private static Properties smb1Properties() {
         final Properties props = new Properties();
         props.setProperty("jcifs.client.minVersion", "SMB1");
         props.setProperty("jcifs.client.maxVersion", "SMB1");
         props.setProperty("jcifs.client.responseTimeout", "30000");
-        return server().context(props);
+        return props;
     }
 
 }
