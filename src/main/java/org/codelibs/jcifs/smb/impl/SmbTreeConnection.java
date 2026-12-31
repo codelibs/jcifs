@@ -725,6 +725,10 @@ class SmbTreeConnection {
         }
         if (turnedOver) {
             loc.handleDFSReferral(used, null);
+        } else if (loc.getDfsReferral() != null) {
+            // a link on a share that an earlier one led to consumes the path there, not the one of the URL
+            loc.rebaseDfsPath();
+            loc.handleDFSReferral(used, null);
         }
     }
 
@@ -848,7 +852,10 @@ class SmbTreeConnection {
                     // the location is already on this tree: the referrals recorded on it are keyed by the paths of
                     // others, and applying one would cut a link's length off a path that does not contain the link
                     if (rpath != null && request != null && loc.getDfsReferral() != null) {
-                        request.setPath(loc.handleDFSReferral(loc.getDfsReferral(), rpath));
+                        final String path = loc.handleDFSReferral(loc.getDfsReferral(), rpath);
+                        request.setPath(path);
+                        // a share that is itself in DFS is sent the full path, which connecting above may have changed
+                        setReferredPath(loc, request, path);
                     }
                     if (!t.isDfs() || request != null && request.getPath() == null) {
                         return loc;
@@ -977,7 +984,7 @@ class SmbTreeConnection {
      * Whether the tree is not one the location can be asked for on: a referred location needs the share of one of the
      * targets of its link, an unreferred one on a tree that was not itself referred the share of its URL.
      */
-    private boolean isElsewhere(final SmbResourceLocatorImpl loc) {
+    synchronized boolean isElsewhere(final SmbResourceLocatorImpl loc) {
         final SmbTreeImpl t = getTreeInternal();
         if (t == null) {
             return false;

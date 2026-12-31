@@ -309,6 +309,28 @@ class SmbTreeConnectionTest {
 
         c.send(loc, request, null, EnumSet.noneOf(RequestParam.class));
 
+        // as send() starts, and again as the request is adjusted to the tree
+        verify(request, times(2)).setFullUNCPath(null, null, "\\other\\share\\file");
+    }
+
+    @Test
+    @DisplayName("send names the path on the referred share in full when connecting moved the location")
+    void send_locationMovedWhileConnecting_namesTheNewPathInFull() throws Exception {
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/link/file"));
+        final SmbTreeImpl tree = mock(SmbTreeImpl.class);
+        // a share that is itself in DFS is sent the full path
+        when(tree.isDfs()).thenReturn(true);
+        final SmbTreeConnection c = referredConnection(loc, tree, "share", "other");
+        final DfsReferralData referral = linkReferral("other", "share");
+        final SmbTreeHandleImpl handle = c.connectWrapException(loc);
+        doAnswer(invocation -> {
+            loc.handleDFSReferral(referral, null);
+            return handle;
+        }).when(c).connectWrapException(loc);
+        final SmbComNTCreateAndX request = pathRequest();
+
+        c.send(loc, request, null, EnumSet.noneOf(RequestParam.class));
+
         verify(request).setFullUNCPath(null, null, "\\other\\share\\file");
     }
 
@@ -448,8 +470,12 @@ class SmbTreeConnectionTest {
     /** A connection whose tree was reached through a DFS referral to the given share and server. */
     private SmbTreeConnection referredConnection(final SmbResourceLocatorImpl loc, final String share, final String server)
             throws Exception {
+        return referredConnection(loc, mock(SmbTreeImpl.class), share, server);
+    }
+
+    private SmbTreeConnection referredConnection(final SmbResourceLocatorImpl loc, final SmbTreeImpl tree, final String share,
+            final String server) throws Exception {
         final SmbTreeConnection c = spy(newConn());
-        final SmbTreeImpl tree = mock(SmbTreeImpl.class);
         when(tree.acquire()).thenReturn(tree);
         when(tree.acquire(false)).thenReturn(tree);
         when(tree.isInDomainDfs()).thenReturn(true);

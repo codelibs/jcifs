@@ -27,6 +27,8 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -58,6 +60,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 @RequiresDialect(DialectVersion.SMB202) // the messages are read as SMB2
 class DfsReconnectIT extends AbstractSmbIT {
 
+    private static final int SMB2_TREE_CONNECT = 0x03;
     private static final int SMB2_CREATE = 0x05;
 
     private SmbFile workDir;
@@ -287,6 +290,76 @@ class DfsReconnectIT extends AbstractSmbIT {
         }
     }
 
+    @Test
+    @DisplayName("a link behind other links keeps its path when a connection is lost on the way to it")
+    void linkBehindOtherLinksKeepsItsPath() throws Exception {
+        final CIFSContext context = server().context();
+        // on the target, a file at the path left over if the wrong link's length is cut off the URL
+        this.workDir = new SmbFile(server().url(server().share(), "link/"), context);
+        this.workDir.mkdirs();
+        try (SmbFile decoy = new SmbFile(this.workDir, "target.txt")) {
+            write(decoy, "not the file asked for");
+        }
+
+        try (TcpRelay relay = TcpRelay.to(server().host(), server().port())) {
+            final String url = root(relay) + "same/root/link/target.txt";
+            // from here on the referrals are known
+            assertEquals("target file contents\n", read(context, url));
+            relay.dropConnections();
+            final AtomicBoolean armed = dropAtTreeConnect(relay, "dfs2");
+            armed.set(true);
+
+            assertEquals("target file contents\n", read(context, url));
+            assertFalse(armed.get(), "a tree connect should have been cut off");
+        }
+    }
+
+    @Test
+    @DisplayName("a delete cut off on the way to the target removes the file that was named")
+    void deleteCutOffOnTheWayRemovesTheNamedFile() throws Exception {
+        final Properties noCache = new Properties();
+        noCache.setProperty("jcifs.client.attrExpirationPeriod", "0");
+        final CIFSContext context = server().context(noCache);
+        final String name = "dfs-" + UUID.randomUUID() + ".txt";
+        // on the target, a file at the path the named one has on the namespace
+        this.workDir = new SmbFile(server().url(server().share(), "link/"), context);
+        this.workDir.mkdirs();
+        try (SmbFile other = new SmbFile(this.workDir, name); SmbFile named = new SmbFile(server().url(server().share(), name), context)) {
+            write(other, "another file");
+            write(named, "the file asked for");
+
+            try (TcpRelay relay = TcpRelay.to(server().host(), server().port());
+                    SmbFile file = new SmbFile(root(relay) + "link/" + name, context)) {
+                final AtomicBoolean armed = dropAtTreeConnect(relay, server().share());
+                armed.set(true);
+
+                file.delete();
+                assertFalse(armed.get(), "the tree connect should have been cut off");
+            }
+
+            assertTrue(other.exists(), "the other file should be left");
+            assertFalse(named.exists(), "the file named should be gone");
+        }
+    }
+
+    @Test
+    @DisplayName("a link that cannot be used does not come to exist once its namespace is listed again")
+    void unusableLinkStaysMissing() throws Exception {
+        final Properties noCache = new Properties();
+        noCache.setProperty("jcifs.client.attrExpirationPeriod", "0");
+        final CIFSContext context = server().context(noCache);
+
+        try (SmbFile namespace = new SmbFile(server().url(server().dfsRoot()), context)) {
+            namespace.list();
+            try (SmbFile link = new SmbFile(namespace, "broken/")) {
+                assertThrows(SmbException.class, link::exists);
+                namespace.list();
+
+                assertThrows(SmbException.class, link::exists);
+            }
+        }
+    }
+
     private static void write(final SmbFile file, final String content) throws IOException {
         try (OutputStream out = file.getOutputStream()) {
             out.write(content.getBytes(StandardCharsets.UTF_8));
@@ -321,6 +394,29 @@ class DfsReconnectIT extends AbstractSmbIT {
             }
         });
         return armed;
+    }
+
+    /** Once armed, cuts the relay's connections as that share is connected to. */
+    private static AtomicBoolean dropAtTreeConnect(final TcpRelay relay, final String share) {
+        final AtomicBoolean armed = new AtomicBoolean();
+        relay.inspectMessages((fromServer, message) -> {
+            if (!fromServer && isTreeConnectTo(message, share) && armed.compareAndSet(true, false)) {
+                relay.dropConnections();
+            }
+        });
+        return armed;
+    }
+
+    private static boolean isTreeConnectTo(final byte[] message, final String share) {
+        if ((message[0] & 0xFF) != 0xFE || message[12] != SMB2_TREE_CONNECT) {
+            return false;
+        }
+        // PathOffset and PathLength of the request, which follows the 64 byte header
+        final int offset = (message[68] & 0xFF) | (message[69] & 0xFF) << 8;
+        final int length = (message[70] & 0xFF) | (message[71] & 0xFF) << 8;
+        // the client upper-cases the share it asks for
+        final String path = new String(message, offset, length, StandardCharsets.UTF_16LE);
+        return path.toUpperCase(Locale.ROOT).endsWith("\\" + share.toUpperCase(Locale.ROOT));
     }
 
     private static boolean isCreate(final byte[] message) {

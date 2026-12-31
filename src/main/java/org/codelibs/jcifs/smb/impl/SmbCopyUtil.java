@@ -180,7 +180,7 @@ public final class SmbCopyUtil {
                 } else if (dh.hasCapability(SmbConstants.CAP_NT_SMBS)) {
                     // use the open file descriptor
                     dh.send(new Trans2SetFileInformation(dh.getConfig(), dfd.getFid(), attrs, ctime, mtime, atime),
-                            new Trans2SetFileInformationResponse(dh.getConfig()));
+                            new Trans2SetFileInformationResponse(dh.getConfig()), RequestParam.NO_RETRY);
                 } else {
                     dh.send(new SmbComSetInformation(dh.getConfig(), dest.getUncPath(), attrs, mtime),
                             new SmbComSetInformationResponse(dh.getConfig()));
