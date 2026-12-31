@@ -662,7 +662,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
             throw new IOException("Invalid payload size: " + size);
         }
         final int hdrSize = this.smb2 ? Smb2Constants.SMB2_HEADER_LENGTH : SMB1_HEADER_LENGTH;
-        readn(this.in, this.sbuf, 4 + hdrSize, size - hdrSize);
+        readFully(this.sbuf, 4 + hdrSize, size - hdrSize);
         log.trace("Read negotiate response");
     }
 
@@ -1529,6 +1529,16 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
     }
 
     /**
+     * Reads exactly the given number of bytes of the message being received. A connection that ends first has not
+     * delivered the message, and what did arrive must not be taken for it.
+     */
+    private void readFully(final byte[] dst, final int off, final int len) throws IOException {
+        if (readMessageBytes(dst, off, len) < len) {
+            throw new EOFException("Connection closed in the middle of a message");
+        }
+    }
+
+    /**
      * Reads message bytes from the decrypted transform payload when one is being dispatched, otherwise from the
      * socket.
      */
@@ -1643,7 +1653,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
 
             // read and decode first
             System.arraycopy(this.sbuf, 4, buffer, 0, Smb2Constants.SMB2_HEADER_LENGTH);
-            readMessageBytes(buffer, Smb2Constants.SMB2_HEADER_LENGTH, rl - Smb2Constants.SMB2_HEADER_LENGTH);
+            readFully(buffer, Smb2Constants.SMB2_HEADER_LENGTH, rl - Smb2Constants.SMB2_HEADER_LENGTH);
 
             checkReplyIsEncrypted(cur, buffer);
             if (isDispatchingEncrypted()) {
@@ -1672,7 +1682,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 }
 
                 // read next header
-                readMessageBytes(buffer, 0, Smb2Constants.SMB2_HEADER_LENGTH);
+                readFully(buffer, 0, Smb2Constants.SMB2_HEADER_LENGTH);
                 nextCommand = Encdec.dec_uint32le(buffer, 20);
 
                 if ((nextCommand != 0 ? nextCommand > maximumBufferSize : size > maximumBufferSize)) {
@@ -1688,7 +1698,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
 
                 checkReplyIsEncrypted(cur, buffer);
                 cur.setReadSize(rl);
-                readMessageBytes(buffer, Smb2Constants.SMB2_HEADER_LENGTH, rl - Smb2Constants.SMB2_HEADER_LENGTH);
+                readFully(buffer, Smb2Constants.SMB2_HEADER_LENGTH, rl - Smb2Constants.SMB2_HEADER_LENGTH);
 
                 len = cur.decode(buffer, 0, true);
                 if (len > rl) {
@@ -1726,22 +1736,22 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 final SmbComReadAndXResponse r = (SmbComReadAndXResponse) resp;
                 int off = SMB1_HEADER_LENGTH;
                 /* WordCount thru dataOffset always 27 */
-                readn(this.in, buffer, 4 + off, 27);
+                readFully(buffer, 4 + off, 27);
                 off += 27;
                 resp.decode(buffer, 4);
                 /* EMC can send pad w/o data */
                 final int pad = r.getDataOffset() - off;
                 if (r.getByteCount() > 0 && pad > 0 && pad < 4) {
-                    readn(this.in, buffer, 4 + off, pad);
+                    readFully(buffer, 4 + off, pad);
                 }
 
                 if (r.getDataLength() > 0) {
                     // not straight into the caller's array, which is the caller's again if it stops waiting meanwhile
-                    readn(this.in, buffer, 4 + off, r.getDataLength());
+                    readFully(buffer, 4 + off, r.getDataLength());
                     r.copyData(buffer, 4 + off);
                 }
             } else {
-                readn(this.in, buffer, 4 + SMB1_HEADER_LENGTH, size - SMB1_HEADER_LENGTH);
+                readFully(buffer, 4 + SMB1_HEADER_LENGTH, size - SMB1_HEADER_LENGTH);
                 resp.decode(buffer, 4);
             }
         } finally {
