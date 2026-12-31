@@ -380,11 +380,7 @@ public abstract class Transport implements Runnable, AutoCloseable {
 
             curResp.setMid(k);
             this.response_map.put(k, curResp);
-            // the receiver may have failed before there was anything here for it to tell
-            final Thread lost = this.lostReceiver;
-            if (lost != null && lost == this.thread) {
-                curResp.exception(this.lossCause);
-            }
+            failIfLost(curResp);
 
             final Request next = curReq.getNext();
             if (next == null) {
@@ -581,6 +577,28 @@ public abstract class Transport implements Runnable, AutoCloseable {
             }
         }
 
+    }
+
+    /**
+     * Whether the receiver of the current connection has given up, so that nothing more arrives on it.
+     *
+     * @return true if the connection is lost
+     */
+    protected final boolean isConnectionLost() {
+        final Thread lost = this.lostReceiver;
+        return lost != null && lost == this.thread;
+    }
+
+    /**
+     * Fails a response that has just been registered if the receiver gave up before there was anything here for
+     * it to tell.
+     *
+     * @param response the response of a request about to be sent
+     */
+    protected final void failIfLost(final Response response) {
+        if (isConnectionLost()) {
+            response.exception(this.lossCause);
+        }
     }
 
     /** Fails what is waited for, and what will be, on the connection that the calling receiver served. */

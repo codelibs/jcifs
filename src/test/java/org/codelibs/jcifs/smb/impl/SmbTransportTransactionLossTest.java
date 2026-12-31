@@ -2,6 +2,7 @@ package org.codelibs.jcifs.smb.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 import java.io.IOException;
@@ -15,6 +16,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.Semaphore;
 
 import org.codelibs.jcifs.smb.Address;
 import org.codelibs.jcifs.smb.CIFSContext;
@@ -24,6 +26,7 @@ import org.codelibs.jcifs.smb.internal.CommonServerMessageBlock;
 import org.codelibs.jcifs.smb.internal.CommonServerMessageBlockRequest;
 import org.codelibs.jcifs.smb.internal.smb1.trans2.Trans2FindFirst2;
 import org.codelibs.jcifs.smb.internal.smb1.trans2.Trans2FindFirst2Response;
+import org.codelibs.jcifs.smb.internal.smb2.Smb2EchoRequest;
 import org.codelibs.jcifs.smb.util.transport.Request;
 import org.codelibs.jcifs.smb.util.transport.Response;
 import org.codelibs.jcifs.smb.util.transport.TransportException;
@@ -184,5 +187,106 @@ class SmbTransportTransactionLossTest {
         final Trans2FindFirst2Response response = new Trans2FindFirst2Response(context.getConfig());
 
         assertSame(response, send.invoke(transport, request, response, EnumSet.of(RequestParam.NO_TIMEOUT)));
+    }
+
+    /** A transport that loses its connection when told to. */
+    private static class LostWhenToldTransport extends SmbTransportImpl {
+        private final BlockingQueue<Boolean> loss = new LinkedBlockingQueue<>();
+        private volatile Thread receiver;
+
+        LostWhenToldTransport(final CIFSContext context) {
+            super(context, mock(Address.class), 445, null, 0, false);
+        }
+
+        @Override
+        protected void doConnect() {
+        }
+
+        @Override
+        protected synchronized boolean doDisconnect(final boolean hard, final boolean inUse) {
+            return true;
+        }
+
+        @Override
+        public boolean isDisconnected() {
+            return false; // the socket is still open when the receiver has only just failed
+        }
+
+        @Override
+        protected Long peekKey() throws IOException {
+            this.receiver = Thread.currentThread();
+            try {
+                this.loss.take();
+            } catch (final InterruptedException e) {
+                throw new IOException(e);
+            }
+            throw new IOException("connection reset");
+        }
+
+        @Override
+        protected void doSend0(final Request request) {
+        }
+
+        @Override
+        protected void doSend(final Request request) {
+        }
+
+        void awaitReceiver(final Thread.State state) {
+            while (this.receiver == null || state != null && this.receiver.getState() != state) {
+                Thread.onSpinWait();
+            }
+        }
+    }
+
+    private static CIFSContext withResponseTimeout() throws Exception {
+        final Properties properties = new Properties();
+        properties.setProperty("jcifs.client.responseTimeout", "5000");
+        return new BaseContext(new PropertyConfiguration(properties));
+    }
+
+    @Test
+    @Timeout(20)
+    @DisplayName("a request on a lost connection does not wait for the credit the lost one took")
+    void noCreditIsWaitedForOnALostConnection() throws Exception {
+        final CIFSContext context = withResponseTimeout();
+        final LostWhenToldTransport transport = new LostWhenToldTransport(context);
+        transport.connect(5000);
+        transport.awaitReceiver(null);
+        final Field credits = SmbTransportImpl.class.getDeclaredField("credits");
+        credits.setAccessible(true);
+        ((Semaphore) credits.get(transport)).drainPermits();
+
+        // queued behind a session setup, so ahead of the receiver for the transport
+        synchronized (transport) {
+            transport.loss.add(Boolean.TRUE);
+            transport.awaitReceiver(Thread.State.BLOCKED);
+            assertThrows(TransportException.class,
+                    () -> transport.sendrecv(new Smb2EchoRequest(context.getConfig()), null, EnumSet.noneOf(RequestParam.class)));
+        }
+    }
+
+    @Test
+    @Timeout(20)
+    @DisplayName("a transaction sent after the loss by a caller holding the transport does not wait for a reply")
+    void transactionAfterTheLossFailsAtOnce() throws Exception {
+        final CIFSContext context = withResponseTimeout();
+        final LostWhenToldTransport transport = new LostWhenToldTransport(context);
+        transport.connect(5000);
+        final Method send = SmbTransportImpl.class.getDeclaredMethod("sendComTransaction", CommonServerMessageBlockRequest.class,
+                CommonServerMessageBlock.class, Set.class);
+        send.setAccessible(true);
+        final Trans2FindFirst2 request = new Trans2FindFirst2(context.getConfig(), "\\", "*", 0, 100, 4096);
+        request.setMaxBufferSize(65535);
+        final Trans2FindFirst2Response response = new Trans2FindFirst2Response(context.getConfig());
+
+        // as a DFS root referral is asked for
+        synchronized (transport) {
+            transport.loss.add(Boolean.TRUE);
+            transport.awaitReceiver(Thread.State.BLOCKED);
+            final Throwable error = assertThrows(InvocationTargetException.class,
+                    () -> send.invoke(transport, request, response, EnumSet.noneOf(RequestParam.class))).getCause();
+
+            assertTrue(error.getMessage().contains("error reading response"), error.toString());
+        }
     }
 }
