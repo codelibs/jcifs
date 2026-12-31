@@ -880,8 +880,9 @@ class SmbTreeConnection {
                 return loc;
             } else {
                 // a request that names no path works on an open file or search, which has no referral of its own
-                if (!t.isInDomainDfs() || request != null && request.getPath() == null || (request instanceof NtTransQuerySecurityDesc)
-                        || (request instanceof SmbComClose) || (request instanceof SmbComFindClose2)) {
+                if (!t.isInDomainDfs() || request != null && request.getPath() == null || isOnReferredShare(loc, session, t)
+                        || (request instanceof NtTransQuerySecurityDesc) || (request instanceof SmbComClose)
+                        || (request instanceof SmbComFindClose2)) {
                     log.trace("Not in DFS");
                     return loc;
                 }
@@ -892,6 +893,17 @@ class SmbTreeConnection {
             }
 
         }
+    }
+
+    /*
+     * A tree reached through a referral serves what was referred to it without another one. The files listed there
+     * carry the referral of their directory, but no referral is found again for the target's own paths. A target share
+     * that is in DFS itself may still refer them on.
+     */
+    private static boolean isOnReferredShare(final SmbResourceLocatorImpl loc, final SmbSessionImpl session, final SmbTreeImpl t) {
+        final String server = loc.getServerWithDfs();
+        return !t.isDfs() && server != null && server.equalsIgnoreCase(session.getTargetHost())
+                && SmbUpcase.equalNames(t.getShare(), loc.getShare());
     }
 
     /**
