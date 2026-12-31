@@ -869,6 +869,16 @@ final class SmbSessionImpl implements SmbSessionInternal {
     }
 
     /**
+     * The reply that completes a login has to have verified. The transport lets one through that did not when its status
+     * asks for more processing, as a reply in the middle of a login may.
+     */
+    private static void checkLoginReplyVerified(final SmbComSessionSetupAndXResponse response) throws SMBSignatureValidationException {
+        if (response.isVerifyFailed()) {
+            throw new SMBSignatureValidationException("Signature verification failed.");
+        }
+    }
+
+    /**
      * @param trans
      * @param andx
      * @param andxResponse
@@ -953,6 +963,7 @@ final class SmbSessionImpl implements SmbSessionInternal {
                 if (ex != null) {
                     throw ex;
                 }
+                checkLoginReplyVerified(response);
 
                 setUid(response.getUid());
 
@@ -1109,6 +1120,9 @@ final class SmbSessionImpl implements SmbSessionInternal {
                 }
 
                 if (ctx.isEstablished()) {
+                    if (response != null) {
+                        checkLoginReplyVerified(response);
+                    }
                     log.debug("Context is established");
                     setNetbiosName(ctx.getNetbiosName());
                     this.sessionKey = ctx.getSigningKey();

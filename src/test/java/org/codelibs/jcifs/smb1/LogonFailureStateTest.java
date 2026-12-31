@@ -22,13 +22,19 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.net.InetAddress;
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import org.codelibs.jcifs.smb1.ntlmssp.NtlmFlags;
+import org.codelibs.jcifs.smb1.ntlmssp.Type2Message;
+
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -64,6 +70,51 @@ class LogonFailureStateTest {
             assertThrows(IllegalStateException.class, () -> tree.treeConnect(null, null));
         });
         assertEquals(0, tree.connectionState);
+    }
+
+    @Test
+    @DisplayName("a login is not completed by a reply that did not verify")
+    void unverifiedReplyDoesNotCompleteALogin() throws Exception {
+        final SmbSession session = new SmbSession(null, 0, null, 0, NtlmPasswordAuthentication.ANONYMOUS);
+        session.transport = mock(SmbTransport.class);
+        session.transport.server = session.transport.new ServerData();
+        doAnswer(invocation -> {
+            ((ServerMessageBlock) invocation.getArgument(1)).verifyFailed = true;
+            return null;
+        }).when(session.transport).send(any(), any());
+
+        final SmbException e = assertThrows(SmbException.class, () -> session.sessionSetup(null, null));
+
+        assertEquals("Signature verification failed.", e.getMessage());
+        assertEquals(0, session.connectionState);
+    }
+
+    @Test
+    @DisplayName("an NTLMSSP login is not completed by a reply that did not verify")
+    void unverifiedReplyDoesNotCompleteAnNtlmsspLogin() throws Exception {
+        final SmbSession session = new SmbSession(null, 0, null, 0, new NtlmPasswordAuthentication("", "alice", "secret"));
+        session.transport = mock(SmbTransport.class);
+        session.transport.server = session.transport.new ServerData();
+        session.transport.server.security = SmbConstants.SECURITY_USER;
+        when(session.transport.hasCapability(SmbConstants.CAP_EXTENDED_SECURITY)).thenReturn(true);
+        final byte[] challenge = new Type2Message(NtlmFlags.NTLMSSP_NEGOTIATE_UNICODE | NtlmFlags.NTLMSSP_NEGOTIATE_NTLM2,
+                new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }, "SERVER").toByteArray();
+        final AtomicInteger sent = new AtomicInteger();
+        doAnswer(invocation -> {
+            final SmbComSessionSetupAndXResponse response = invocation.getArgument(1);
+            if (sent.incrementAndGet() == 1) {
+                response.blob = challenge;
+            } else {
+                response.verifyFailed = true;
+            }
+            return null;
+        }).when(session.transport).send(any(), any());
+
+        final SmbException e = assertThrows(SmbException.class, () -> session.sessionSetup(null, null));
+
+        assertEquals("Signature verification failed.", e.getMessage());
+        assertEquals(2, sent.get());
+        assertEquals(0, session.connectionState);
     }
 
     @Test

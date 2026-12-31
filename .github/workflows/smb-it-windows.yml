@@ -75,8 +75,9 @@ jobs:
   # that quietly needs 3.x, would pass there and fail for a user pinned lower.
   # JCIFS_IT_DIALECT pins both ends of the negotiation range so the same tests
   # run again on one dialect at a time. Pull requests prove SMB 3.0 and 3.0.2,
-  # which have encryption and secure negotiation in the form 3.1.1 replaced; the
-  # nightly run walks the whole range. Tests of features a pinned dialect cannot reach skip
+  # which have encryption and secure negotiation in the form 3.1.1 replaced, and
+  # SMB 2.0.2, which has no multi-credit and whose limits Windows applies
+  # differently from Samba; the nightly run walks the whole range. Tests of features a pinned dialect cannot reach skip
   # themselves through @RequiresDialect and are listed in the job summary.
   windows-smb-dialects:
 
@@ -85,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dialect: ${{ github.event_name == 'pull_request' && fromJSON('["SMB300","SMB302"]') || fromJSON('["SMB202","SMB210","SMB300","SMB302","SMB311"]') }}
+        dialect: ${{ github.event_name == 'pull_request' && fromJSON('["SMB202","SMB300","SMB302"]') || fromJSON('["SMB202","SMB210","SMB300","SMB302","SMB311"]') }}
 
     steps:
     - uses: actions/checkout@v4
