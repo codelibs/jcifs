@@ -1835,6 +1835,13 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
     }
 
     @Override
+    protected boolean isComplete(final Response response) {
+        // a transaction reads as received from its first part on
+        return super.isComplete(response)
+                && !(response instanceof final SmbComTransactionResponse transaction && transaction.hasMoreElements());
+    }
+
+    @Override
     protected void responseReceived(final Response response) {
         super.responseReceived(response);
         for (Response part = response; part != null; part = part.getNextResponse()) {
@@ -2437,7 +2444,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                             if (log.isTraceEnabled()) {
                                 log.trace("Wait returned " + isDisconnected());
                             }
-                            if (isDisconnected()) {
+                            if (isDisconnected() && !isComplete(resp)) {
                                 throw new EOFException("Transport closed while waiting for result");
                             }
                         }

@@ -402,14 +402,19 @@ public abstract class Transport implements Runnable, AutoCloseable {
         Request curReq = request;
         while (curResp != null) {
             synchronized (curResp) {
+                // The connection, or the decoding of the reply, may have failed before the caller got here, and then
+                // nothing is left to wake a wait. A failed SMB2 reply also reads as received.
+                if (curResp.getException() != null) {
+                    throw new TransportException(this.name + " error reading response to " + curReq, curResp.getException());
+                }
                 if (!curResp.isReceived()) {
-                    // the receiver may have failed to decode the reply before anyone was waiting for it
-                    if (curResp.getException() != null) {
-                        throw new TransportException(this.name + " error reading response to " + curReq, curResp.getException());
-                    }
                     if (timeout > 0) {
                         curResp.wait(timeout);
                         if (!curResp.isReceived() && handleIntermediate(curReq, curResp)) {
+                            continue;
+                        }
+                        // a reply that has arrived stands, whatever has happened to the connection since
+                        if (curResp.isReceived()) {
                             continue;
                         }
 
@@ -433,7 +438,7 @@ public abstract class Transport implements Runnable, AutoCloseable {
                     }
 
                     curResp.wait();
-                    if (handleIntermediate(curReq, curResp)) {
+                    if (handleIntermediate(curReq, curResp) || curResp.isReceived()) {
                         continue;
                     }
                     if (log.isDebugEnabled()) {
@@ -549,9 +554,12 @@ public abstract class Transport implements Runnable, AutoCloseable {
                     final Iterator<Entry<Long, Response>> iterator = this.response_map.entrySet().iterator();
                     while (iterator.hasNext()) {
                         final Response resp = iterator.next().getValue();
-                        resp.exception(ex);
+                        // a reply that has arrived stands, even if its caller has not taken it yet
+                        if (!isComplete(resp)) {
+                            resp.exception(ex);
+                            notified = true;
+                        }
                         iterator.remove();
-                        notified = true;
 
                     }
                     if (notified) {
@@ -564,6 +572,16 @@ public abstract class Transport implements Runnable, AutoCloseable {
             }
         }
 
+    }
+
+    /**
+     * Whether a reply has arrived in full, so that losing the connection takes nothing from its caller.
+     *
+     * @param response the response of a request that is still waited for
+     * @return whether the response is complete
+     */
+    protected boolean isComplete(final Response response) {
+        return response.isReceived();
     }
 
     /*
