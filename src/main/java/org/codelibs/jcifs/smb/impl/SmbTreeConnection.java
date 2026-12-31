@@ -852,7 +852,10 @@ class SmbTreeConnection {
                     // the location is already on this tree: the referrals recorded on it are keyed by the paths of
                     // others, and applying one would cut a link's length off a path that does not contain the link
                     if (rpath != null && request != null && loc.getDfsReferral() != null) {
-                        request.setPath(loc.handleDFSReferral(loc.getDfsReferral(), rpath));
+                        final String path = loc.handleDFSReferral(loc.getDfsReferral(), rpath);
+                        request.setPath(path);
+                        // a share that is itself in DFS is sent the full path, which connecting above may have changed
+                        setReferredPath(loc, request, path);
                     }
                     if (!t.isDfs() || request != null && request.getPath() == null) {
                         return loc;
