@@ -72,6 +72,20 @@ class NetShareEnumTest {
     }
 
     @Test
+    @DisplayName("The receive buffer a listing offers fits in its 16-bit fields")
+    void testMaxDataCountFitsIn16Bits() {
+        // 65536 once 512 is taken off, whose low 16 bits are all zero
+        when(mockConfig.getTransactionBufferSize()).thenReturn(66048);
+        netShareEnum = new NetShareEnum(mockConfig);
+        final byte[] buffer = new byte[64];
+
+        final int length = netShareEnum.writeParametersWireFormat(buffer, 0);
+
+        assertEquals(0xFFFF, getFieldValue(netShareEnum, "maxDataCount"));
+        assertEquals(0xFFFF, SMBUtil.readInt2(buffer, length - 2), "the receive buffer size parameter");
+    }
+
+    @Test
     @DisplayName("Test DESCR constant value")
     void testDescrConstant() throws Exception {
         Field descrField = NetShareEnum.class.getDeclaredField("DESCR");
