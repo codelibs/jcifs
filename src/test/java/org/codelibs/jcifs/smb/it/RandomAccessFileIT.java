@@ -15,6 +15,10 @@
  */
 package org.codelibs.jcifs.smb.it;
 
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import java.io.DataOutputStream;
+import java.io.ByteArrayOutputStream;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -198,6 +202,29 @@ class RandomAccessFileIT extends AbstractSmbIT {
         // the length prefix promises ten bytes and three follow
         try (SmbRandomAccessFile raf = writeFile(this.workDir, "cut-utf.bin", "\0\nabc").openRandomAccess("r")) {
             assertThrows(SmbEndOfFileException.class, raf::readUTF);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "caf\u00e9", "abc\u65e5", "\ud83d\ude00", "a\u0000b" })
+    @DisplayName("writeUTF writes what DataOutput writes and readUTF reads it back")
+    void utfStringsRoundTrip(final String text) throws Exception {
+        final CIFSContext context = server().context();
+        this.workDir = createWorkDir(context, server().share());
+        final SmbFile file = new SmbFile(this.workDir, "utf.bin");
+        final ByteArrayOutputStream expected = new ByteArrayOutputStream();
+        new DataOutputStream(expected).writeUTF(text);
+
+        try (SmbRandomAccessFile raf = file.openRandomAccess("rw")) {
+            raf.writeUTF(text);
+        }
+
+        try (SmbRandomAccessFile raf = file.openRandomAccess("r")) {
+            final byte[] written = new byte[(int) raf.length()];
+            raf.readFully(written);
+            assertArrayEquals(expected.toByteArray(), written);
+            raf.seek(0);
+            assertEquals(text, raf.readUTF());
         }
     }
 }

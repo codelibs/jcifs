@@ -19,6 +19,7 @@
 
 package org.codelibs.jcifs.smb1;
 
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -328,7 +329,7 @@ public class SmbTransport extends Transport implements SmbConstants {
             if (size < 33 || 4 + size > sbuf.length) {
                 throw new IOException("Invalid payload size: " + size);
             }
-            readn(in, sbuf, 4 + 32, size - 32);
+            readFully(sbuf, 4 + 32, size - 32);
             resp.decode(sbuf, 4);
 
             if (LogStream.level >= 4) {
@@ -556,6 +557,16 @@ public class SmbTransport extends Transport implements SmbConstants {
         }
     }
 
+    /**
+     * Reads exactly the given number of bytes of the message being received. A connection that ends first has not
+     * delivered the message, and what did arrive must not be taken for it.
+     */
+    private void readFully(final byte[] dst, final int off, final int len) throws IOException {
+        if (readn(in, dst, off, len) < len) {
+            throw new EOFException("Connection closed in the middle of a message");
+        }
+    }
+
     @Override
     protected void doRecv(final Response response) throws IOException {
         final ServerMessageBlock resp = (ServerMessageBlock) response;
@@ -573,20 +584,20 @@ public class SmbTransport extends Transport implements SmbConstants {
                 final SmbComReadAndXResponse r = (SmbComReadAndXResponse) resp;
                 int off = HEADER_LENGTH;
                 /* WordCount thru dataOffset always 27 */
-                readn(in, BUF, 4 + off, 27);
+                readFully(BUF, 4 + off, 27);
                 off += 27;
                 resp.decode(BUF, 4);
                 /* EMC can send pad w/o data */
                 final int pad = r.dataOffset - off;
                 if (r.byteCount > 0 && pad > 0 && pad < 4) {
-                    readn(in, BUF, 4 + off, pad);
+                    readFully(BUF, 4 + off, pad);
                 }
 
                 if (r.dataLength > 0) {
-                    readn(in, r.b, r.off, r.dataLength); /* read direct */
+                    readFully(r.b, r.off, r.dataLength); /* read direct */
                 }
             } else {
-                readn(in, BUF, 4 + 32, size - 32);
+                readFully(BUF, 4 + 32, size - 32);
                 resp.decode(BUF, 4);
                 if (resp instanceof SmbComTransactionResponse) {
                     ((SmbComTransactionResponse) resp).nextElement();

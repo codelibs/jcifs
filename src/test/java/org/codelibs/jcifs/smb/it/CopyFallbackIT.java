@@ -15,6 +15,7 @@
  */
 package org.codelibs.jcifs.smb.it;
 
+import java.util.Properties;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -262,5 +263,20 @@ class CopyFallbackIT extends AbstractSmbIT {
                 "a copy within a share should carry the source's modification time");
         assertEquals(STAMP, new SmbFile(this.targetDir, "stamped-cross.txt").lastModified(),
                 "a copy across shares should carry the source's modification time");
+    }
+
+    @Test
+    @DisplayName("a server-side copy works with a transaction buffer above 64 KiB")
+    void serverSideCopyWithLargeTransactionBuffer() throws Exception {
+        final Properties props = new Properties();
+        props.setProperty("jcifs.client.transaction_buf_size", "1048576");
+        final CIFSContext context = server().context(props);
+        this.sourceDir = createWorkDir(context, server().share());
+
+        final SmbFile source = writeFile(this.sourceDir, "large-buffer.txt", "copied with a large buffer");
+        final SmbFile target = new SmbFile(this.sourceDir, "large-buffer-copy.txt");
+        source.copyTo(target);
+
+        assertArrayEquals(digest(source), digest(target));
     }
 }

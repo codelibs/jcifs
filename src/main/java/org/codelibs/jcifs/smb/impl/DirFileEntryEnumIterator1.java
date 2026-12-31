@@ -77,7 +77,7 @@ class DirFileEntryEnumIterator1 extends DirFileEntryEnumIteratorBase {
         }
 
         this.response.setSubCommand(SmbComTransaction.TRANS2_FIND_NEXT2);
-        final FileEntry n = advance(false);
+        final FileEntry n = advance();
         if (n == null) {
             doClose();
         }

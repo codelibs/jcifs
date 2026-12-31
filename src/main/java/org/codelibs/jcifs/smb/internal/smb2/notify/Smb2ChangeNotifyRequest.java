@@ -102,7 +102,8 @@ public class Smb2ChangeNotifyRequest extends ServerMessageBlock2Request<Smb2Chan
      */
     public Smb2ChangeNotifyRequest(final Configuration config, final byte[] fileId) {
         super(config, SMB2_CHANGE_NOTIFY);
-        this.outputBufferLength = config.getNotifyBufferSize();
+        // no more than the single credit this request is charged covers
+        this.outputBufferLength = Math.min(config.getNotifyBufferSize(), CREDIT_PAYLOAD_UNIT);
         this.fileId = fileId;
     }
 
