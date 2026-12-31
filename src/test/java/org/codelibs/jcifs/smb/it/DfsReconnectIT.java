@@ -294,6 +294,24 @@ class DfsReconnectIT extends AbstractSmbIT {
     }
 
     @Test
+    @DisplayName("a child made before its directory was resolved is listed after the referral has expired")
+    void childIsListedAfterTheReferralHasExpired() throws Exception {
+        final Properties shortLived = new Properties();
+        shortLived.setProperty("jcifs.client.attrExpirationPeriod", "0");
+        shortLived.setProperty("jcifs.client.dfs.ttl", "1");
+        final CIFSContext context = server().context(shortLived);
+
+        try (SmbFile link = new SmbFile(server().url(server().dfsRoot(), "link/"), context);
+                SmbFile subdir = new SmbFile(link, "subdir/")) {
+            link.list();
+            // until the referral of the link is no longer kept
+            Thread.sleep(2000);
+
+            assertEquals(List.of("inside.txt"), names(subdir));
+        }
+    }
+
+    @Test
     @DisplayName("a link behind other links keeps its path when a connection is lost on the way to it")
     void linkBehindOtherLinksKeepsItsPath() throws Exception {
         final CIFSContext context = server().context(quickTimeout());
