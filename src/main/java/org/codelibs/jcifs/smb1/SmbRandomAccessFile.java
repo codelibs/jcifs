@@ -86,7 +86,8 @@ public class SmbRandomAccessFile implements DataOutput, DataInput {
             throw new IllegalArgumentException("Invalid mode");
         }
         file.open(openFlags, access, SmbFile.ATTR_NORMAL, options);
-        readSize = file.tree.session.transport.rcv_buf_size - 70;
+        // READ_ANDX carries a 16-bit count and the reply a 16-bit frame length
+        readSize = Math.min(file.tree.session.transport.rcv_buf_size - 70, 0xFFFF - 70);
         writeSize = file.tree.session.transport.snd_buf_size - 70;
         fp = 0L;
     }
