@@ -227,7 +227,10 @@ class DfsReconnectIT extends AbstractSmbIT {
     @ValueSource(strings = { "forbidden", "elsewhere" })
     @DisplayName("a link whose target cannot be used is not answered by the share another link led to")
     void unusableLinkIsNotAnsweredByAnotherShare(final String link) throws Exception {
-        final CIFSContext context = server().context();
+        // the server that does not exist is not looked for over NetBIOS
+        final Properties dnsOnly = new Properties();
+        dnsOnly.setProperty("jcifs.resolveOrder", "DNS");
+        final CIFSContext context = server().context(dnsOnly);
         final String interlink = server().url(server().dfsRoot(), "interlink/");
         // a file of the same name as the one asked for, on the root that the first link leads to
         try (SmbFile decoy = new SmbFile(server().url("dfs2", "target.txt"), context)) {
@@ -293,7 +296,7 @@ class DfsReconnectIT extends AbstractSmbIT {
     @Test
     @DisplayName("a link behind other links keeps its path when a connection is lost on the way to it")
     void linkBehindOtherLinksKeepsItsPath() throws Exception {
-        final CIFSContext context = server().context();
+        final CIFSContext context = server().context(quickTimeout());
         // on the target, a file at the path left over if the wrong link's length is cut off the URL
         this.workDir = new SmbFile(server().url(server().share(), "link/"), context);
         this.workDir.mkdirs();
@@ -317,9 +320,9 @@ class DfsReconnectIT extends AbstractSmbIT {
     @Test
     @DisplayName("a delete cut off on the way to the target removes the file that was named")
     void deleteCutOffOnTheWayRemovesTheNamedFile() throws Exception {
-        final Properties noCache = new Properties();
-        noCache.setProperty("jcifs.client.attrExpirationPeriod", "0");
-        final CIFSContext context = server().context(noCache);
+        final Properties properties = quickTimeout();
+        properties.setProperty("jcifs.client.attrExpirationPeriod", "0");
+        final CIFSContext context = server().context(properties);
         final String name = "dfs-" + UUID.randomUUID() + ".txt";
         // on the target, a file at the path the named one has on the namespace
         this.workDir = new SmbFile(server().url(server().share(), "link/"), context);
@@ -394,6 +397,13 @@ class DfsReconnectIT extends AbstractSmbIT {
             }
         });
         return armed;
+    }
+
+    /* A connection cut off during a tree connect is noticed only when the reply times out. */
+    private static Properties quickTimeout() {
+        final Properties properties = new Properties();
+        properties.setProperty("jcifs.client.responseTimeout", "3000");
+        return properties;
     }
 
     /** Once armed, cuts the relay's connections as that share is connected to. */
