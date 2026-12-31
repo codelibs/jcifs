@@ -15,6 +15,8 @@
  */
 package org.codelibs.jcifs.smb.it;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -31,6 +33,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
+import org.codelibs.jcifs.smb.impl.NtlmPasswordAuthenticator;
+import org.codelibs.jcifs.smb.util.Encdec;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.CIFSException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
@@ -133,6 +138,44 @@ class Smb1FailedRequestIT extends AbstractSmbIT {
     }
 
     @Test
+    @DisplayName("altered file contents are not handed to the reader")
+    void alteredReadFails() throws Exception {
+        // closing the file of a connection that has been dropped may fail, which must not hide that nothing was tried
+        boolean tried = false;
+        try (TcpRelay relay = TcpRelay.to(samba.getHost(), samba.getMappedPort(445))) {
+            final String url = "smb://" + relay.host() + ":" + relay.port() + "/" + server().share() + "/smb1-signed.bin";
+            try (SmbRandomAccessFile file = new SmbRandomAccessFile(new SmbFile(url, smb1Context()), "rw")) {
+                file.write(abandonedReadContent());
+                file.seek(0);
+                final byte[] buffer = new byte[ABANDONED_READ_BYTES];
+                relay.corruptNextReply();
+                assertThrows(IOException.class, () -> file.readFully(buffer));
+                assertArrayEquals(new byte[ABANDONED_READ_BYTES], buffer, "nothing of an altered reply may reach the reader");
+                tried = true;
+            } catch (final CIFSException e) {
+                if (!tried) {
+                    throw e;
+                }
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("an altered reply fails the call")
+    void alteredReplyFailsTheCall() throws Exception {
+        final CIFSContext context = smb1Context();
+        try (TcpRelay relay = TcpRelay.to(samba.getHost(), samba.getMappedPort(445))) {
+            final String url = "smb://" + relay.host() + ":" + relay.port() + "/" + server().share() + "/";
+            try (SmbFile share = new SmbFile(url, context)) {
+                assertTrue(share.exists());
+                relay.corruptNextReply();
+                assertThrows(CIFSException.class, share::list);
+                assertNotNull(share.list(), "the context should be usable after an altered reply");
+            }
+        }
+    }
+
+    @Test
     @DisplayName("an interrupted read writes nothing into the caller's array once it has thrown")
     void interruptedReadLeavesTheArrayAlone() throws Exception {
         final CIFSContext context = smb1Context();
@@ -198,6 +241,40 @@ class Smb1FailedRequestIT extends AbstractSmbIT {
     @FunctionalInterface
     private interface Request {
         Object send(CIFSContext context) throws Exception;
+    }
+
+    @Test
+    @DisplayName("an altered login reply does not pass for one of a login that goes on")
+    void alteredLoginReplyDoesNotPassForAContinuation() throws Exception {
+        final CIFSContext first = smb1Context();
+        final CIFSContext second = first
+                .withCredentials(new NtlmPasswordAuthenticator(server().domain(), SmbServerResolver.secondaryUser(), server().password()));
+        final AtomicBoolean armed = new AtomicBoolean();
+        // closing may fail after an altered reply, which must not hide that nothing was tried
+        boolean tried = false;
+        try (TcpRelay relay = TcpRelay.to(samba.getHost(), samba.getMappedPort(445))) {
+            relay.inspectMessages((reply, message) -> {
+                // a successful SMB_COM_SESSION_SETUP_ANDX reply, told to ask for more processing
+                if (reply && message[4] == 0x73 && Encdec.dec_uint32le(message, 5) == 0 && armed.compareAndSet(true, false)) {
+                    Encdec.enc_uint32le(0xC0000016, message, 5);
+                }
+            });
+            final String url = "smb://" + relay.host() + ":" + relay.port() + "/" + server().share() + "/";
+            try (SmbFile share = new SmbFile(url, first)) {
+                assertTrue(share.list().length >= 0, "the first login, which brings the signing key");
+                armed.set(true);
+                try (SmbFile other = new SmbFile(url, second)) {
+                    assertThrows(IOException.class, other::list);
+                }
+                assertFalse(armed.get(), "the reply to the second login should have been altered");
+                assertEquals(1, relay.acceptedConnections(), "both logins use one connection");
+                tried = true;
+            } catch (final CIFSException e) {
+                if (!tried) {
+                    throw e;
+                }
+            }
+        }
     }
 
     private static CIFSContext smb1Context() throws CIFSException {

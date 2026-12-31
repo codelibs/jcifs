@@ -193,7 +193,7 @@ public abstract class AndXServerMessageBlock extends ServerMessageBlock {
             setRawPayload(payload);
         }
 
-        if (!verifySignature(buffer, 4, len)) {
+        if (!verifySignature(buffer, 4, getSignedLength(len))) {
             throw new SMBProtocolDecodingException("Signature verification failed for " + this.getClass().getName());
         }
         return len;

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -684,9 +685,11 @@ class ServerMessageBlockTest {
             testBlock.setDigest(mockDigest);
             testBlock.setErrorCode(1);
             byte[] buffer = new byte[100];
+            when(mockDigest.verify(buffer, 0, 100, 0, testBlock)).thenReturn(true);
 
+            // decoding goes on, as the server need not sign an error reply, but the failure is on record
             assertTrue(testBlock.verifySignature(buffer, 0, 100));
-            verify(mockDigest, never()).verify(any(), anyInt(), anyInt(), anyInt(), any());
+            assertTrue(testBlock.isVerifyFailed());
         }
 
         @Test
@@ -742,7 +745,8 @@ class ServerMessageBlockTest {
             assertEquals(0, testBlock.getFlags2());
             assertEquals(0, testBlock.getErrorCode());
             assertFalse(testBlock.isReceived());
-            assertNull(testBlock.getDigest());
+            // set for the reply before its request is sent, which is when the reply is reset
+            assertSame(mockDigest, testBlock.getDigest());
             assertEquals(0, testBlock.getUid());
             assertEquals(0xFFFF, testBlock.getTid());
         }
