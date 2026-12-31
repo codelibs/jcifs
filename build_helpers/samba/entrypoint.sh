@@ -118,6 +118,9 @@ ln -sfn "msdfs:${DFS_TARGET_HOST}\\share,${DFS_TARGET_HOST}\\missing"  /srv/dfs/
 # whose symbolic links the client resolves.
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs2"                               /srv/dfs/interlink
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs"                                /srv/dfs/samename
+# The same again under a name as long as "link", so that a path cut by the wrong one of the two still names a file.
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs"                                /srv/dfs/same
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs2"                               /srv/dfs/root
 # The address DfsReconnectIT's relay listens on, which it also reaches the namespace by.
 ln -sfn "msdfs:127.0.0.1\\share"                                        /srv/dfs2/back
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\share"                              /srv/dfs2/link

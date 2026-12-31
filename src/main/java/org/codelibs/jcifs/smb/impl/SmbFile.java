@@ -644,10 +644,13 @@ public class SmbFile extends URLConnection implements SmbResource, SmbConstants 
      *
      */
     synchronized SmbTreeHandleImpl ensureTreeConnected() throws CIFSException {
-        if (this.treeHandle == null || !this.treeHandle.isConnected()) {
+        // the tree of the connection may have been switched since the handle was made, to another link's target
+        if (this.treeHandle == null || !this.treeHandle.isConnected() || this.treeConnection.isElsewhere(this.fileLocator)) {
             if (this.treeHandle != null && this.transportContext.getConfig().isStrictResourceLifecycle()) {
                 this.treeHandle.release();
             }
+            // not to be used or released again should the new connection fail
+            this.treeHandle = null;
             this.treeHandle = this.treeConnection.connectWrapException(this.fileLocator);
             this.treeHandle.ensureDFSResolved();
             if (this.transportContext.getConfig().isStrictResourceLifecycle()) {
@@ -1555,14 +1558,14 @@ public class SmbFile extends URLConnection implements SmbResource, SmbConstants 
     @Override
     public void delete() throws SmbException {
         try {
-            delete(this.fileLocator.getUNCPath());
+            deleteExisting();
         } catch (final CIFSException e) {
             throw SmbException.wrap(e);
         }
         close();
     }
 
-    void delete(final String fileName) throws CIFSException {
+    private void deleteExisting() throws CIFSException {
         if (this.fileLocator.isRootOrShare()) {
             throw new SmbException("Invalid operation for workgroups, servers, or shares");
         }
@@ -1575,6 +1578,9 @@ public class SmbFile extends URLConnection implements SmbResource, SmbConstants 
             if ((this.attributes & ATTR_READONLY) != 0) {
                 setReadWrite();
             }
+
+            // read only now: finding the file may have moved it along a DFS link
+            final String fileName = this.fileLocator.getUNCPath();
 
             /*
              * Delete or Delete Directory Request / Response
