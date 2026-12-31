@@ -33,6 +33,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
+import java.io.OutputStream;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.CIFSException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
@@ -187,6 +192,53 @@ class Smb1FailedRequestIT extends AbstractSmbIT {
         }
     }
 
+    /** Without the NT SMBs, which a server may not offer, other requests name the file ID. */
+    @Test
+    @DisplayName("a write without the NT SMBs cut off by a drop does not send its file ID again")
+    void cutWriteWithoutNtSmbsDoesNotResendItsFileId() throws Exception {
+        final CIFSContext context = contextWithoutNtSmbs();
+        final AtomicInteger sent = new AtomicInteger();
+        final AtomicBoolean armed = new AtomicBoolean();
+        try (TcpRelay relay = TcpRelay.to(samba.getHost(), samba.getMappedPort(445))) {
+            relay.inspectMessages((fromServer, message) -> {
+                // SMB_COM_WRITE
+                if (armed.get() && !fromServer && message[4] == 0x0B && sent.incrementAndGet() == 1) {
+                    relay.dropConnections();
+                }
+            });
+            final String url = "smb://" + relay.host() + ":" + relay.port() + "/" + server().share() + "/smb1-write.txt";
+            try (OutputStream out = new SmbFile(url, context).getOutputStream()) {
+                armed.set(true);
+                assertThrows(IOException.class, () -> out.write('x'));
+                assertEquals(1, sent.get(), "requests naming the file ID");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a seek cut off by a drop does not send its file ID again")
+    void cutSeekDoesNotResendItsFileId() throws Exception {
+        final CIFSContext context = contextWithoutNtSmbs();
+        final List<Integer> fids = new CopyOnWriteArrayList<>();
+        try (TcpRelay relay = TcpRelay.to(samba.getHost(), samba.getMappedPort(445))) {
+            relay.inspectMessages((fromServer, message) -> {
+                // SMB_COM_SEEK, which follows an open; its first parameter word is the file ID
+                if (!fromServer && message[4] == 0x12) {
+                    fids.add(message[33] & 0xFF | (message[34] & 0xFF) << 8);
+                    if (fids.size() == 1) {
+                        relay.dropConnections();
+                    }
+                }
+            });
+            final String url = "smb://" + relay.host() + ":" + relay.port() + "/" + server().share() + "/smb1-seek.txt";
+            try (OutputStream out = new SmbFile(url, context).getOutputStream()) {
+                out.write('x');
+            }
+
+            assertEquals(1, Collections.frequency(fids, fids.get(0)), "requests naming the dropped file ID, of " + fids);
+        }
+    }
+
     /** Drops the connection under a request waiting for its reply, which should then go through on a new one. */
     private void sentAgainAfterDrop(final Function<String, Request> request) throws Exception {
         final CIFSContext context = smb1Context();
@@ -226,11 +278,21 @@ class Smb1FailedRequestIT extends AbstractSmbIT {
     }
 
     private static CIFSContext smb1Context() throws CIFSException {
+        return server().context(smb1Properties());
+    }
+
+    private static CIFSContext contextWithoutNtSmbs() throws CIFSException {
+        final Properties props = smb1Properties();
+        props.setProperty("jcifs.client.useNTSmbs", "false");
+        return server().context(props);
+    }
+
+    private static Properties smb1Properties() {
         final Properties props = new Properties();
         props.setProperty("jcifs.client.minVersion", "SMB1");
         props.setProperty("jcifs.client.maxVersion", "SMB1");
         props.setProperty("jcifs.client.responseTimeout", "30000");
-        return server().context(props);
+        return props;
     }
 
 }

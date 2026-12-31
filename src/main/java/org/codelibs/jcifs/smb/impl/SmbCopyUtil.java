@@ -229,7 +229,7 @@ public final class SmbCopyUtil {
                             dh.send(req);
                         } else if (dh.hasCapability(SmbConstants.CAP_NT_SMBS)) {
                             dh.send(new Trans2SetFileInformation(dh.getConfig(), edfd.getFid(), attrs, ctime, mtime, atime),
-                                    new Trans2SetFileInformationResponse(dh.getConfig()), RequestParam.NO_RETRY);
+                                    new Trans2SetFileInformationResponse(dh.getConfig()));
                         } else {
                             dh.send(new SmbComSetInformation(dh.getConfig(), dest.getUncPath(), attrs, mtime),
                                     new SmbComSetInformationResponse(dh.getConfig()));
@@ -330,7 +330,7 @@ public final class SmbCopyUtil {
                     dh.send(req);
                 } else if (dh.hasCapability(SmbConstants.CAP_NT_SMBS)) {
                     dh.send(new Trans2SetFileInformation(dh.getConfig(), dfd.getFid(), attrs, ctime, mtime, atime),
-                            new Trans2SetFileInformationResponse(dh.getConfig()), RequestParam.NO_RETRY);
+                            new Trans2SetFileInformationResponse(dh.getConfig()));
                 } else {
                     dh.send(new SmbComSetInformation(dh.getConfig(), dest.getUncPath(), attrs, mtime),
                             new SmbComSetInformationResponse(dh.getConfig()));

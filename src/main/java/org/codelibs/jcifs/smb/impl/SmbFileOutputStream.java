@@ -386,7 +386,7 @@ public class SmbFileOutputStream extends OutputStream {
                         log.trace(String.format("Wrote at %d remain %d off %d len %d", this.fp, len - w, off, w));
                     }
                     this.req.setParam(fh.getFid(), this.fp, len - w, b, off, w);
-                    th.send(this.req, this.rsp);
+                    th.send(this.req, this.rsp, RequestParam.NO_RETRY);
                     cnt = this.rsp.getCount();
                     if (log.isTraceEnabled()) {
                         log.trace(String.format("Wrote at %d remain %d off %d len %d", this.fp, len - w, off, w));
