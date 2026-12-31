@@ -16,6 +16,7 @@
 package org.codelibs.jcifs.smb.it;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -24,14 +25,19 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Properties;
 import java.util.UUID;
 
 import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.CloseableIterator;
+import org.codelibs.jcifs.smb.SmbResource;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.it.env.RequiresDfs;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * DFS namespace traversal.
@@ -76,6 +82,63 @@ class DfsIT extends AbstractSmbIT {
             assertArrayEquals("target file contents\n".getBytes(StandardCharsets.UTF_8), in.readAllBytes(),
                     fileUrl + " should hold the target share's fixture file");
         }
+    }
+
+    // one page of the listing, and several
+    @ParameterizedTest
+    @ValueSource(ints = { 3, 40 })
+    @DisplayName("the files listed in a directory behind a link can be used")
+    void listedFilesBehindALinkCanBeUsed(final int count) throws Exception {
+        final CIFSContext context = smallPageContext();
+        final String dirName = directoryOfFiles(context, count);
+
+        try (SmbFile viaDfs = new SmbFile(dfsPath("link") + dirName + "/", context)) {
+            final SmbFile[] listed = viaDfs.listFiles();
+            assertEquals(count, listed.length);
+            for (final SmbFile file : listed) {
+                try (SmbFile child = file; InputStream in = child.getInputStream()) {
+                    assertArrayEquals(child.getName().getBytes(StandardCharsets.UTF_8), in.readAllBytes());
+                }
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("opening another path through the link does not disturb a listing in progress")
+    void openingAnotherPathLeavesAListingAlone() throws Exception {
+        final CIFSContext context = smallPageContext();
+        final String dirName = directoryOfFiles(context, 40);
+
+        try (SmbFile viaDfs = new SmbFile(dfsPath("link") + dirName + "/", context);
+                CloseableIterator<SmbResource> children = viaDfs.children()) {
+            children.next().close();
+            try (SmbFile other = new SmbFile(dfsPath("link") + "target.txt", context)) {
+                assertTrue(other.exists());
+            }
+            int seen = 1;
+            while (children.hasNext()) {
+                children.next().close();
+                seen++;
+            }
+            assertEquals(40, seen);
+        }
+    }
+
+    private CIFSContext smallPageContext() throws Exception {
+        final Properties props = new Properties();
+        props.setProperty("jcifs.client.listSize", "2048");
+        return server().context(props);
+    }
+
+    /** Creates a directory on the link's target share, each file in it holding its own name. */
+    private String directoryOfFiles(final CIFSContext context, final int count) throws Exception {
+        final String dirName = "dfs-list-" + UUID.randomUUID();
+        this.workDir = new SmbFile(server().url(server().share(), dirName + "/"), context);
+        this.workDir.mkdir();
+        for (int i = 0; i < count; i++) {
+            writeFile(this.workDir, "entry-" + i + ".txt", "entry-" + i + ".txt");
+        }
+        return dirName;
     }
 
     private static String listedUrl(final SmbFile dir, final String name) throws Exception {

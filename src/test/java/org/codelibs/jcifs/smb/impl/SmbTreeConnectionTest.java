@@ -26,6 +26,7 @@ import java.net.URL;
 import java.util.EnumSet;
 
 import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.CIFSException;
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.Credentials;
 import org.codelibs.jcifs.smb.DfsResolver;
@@ -35,6 +36,7 @@ import org.codelibs.jcifs.smb.SmbTreeHandle;
 import org.codelibs.jcifs.smb.internal.CommonServerMessageBlockRequest;
 import org.codelibs.jcifs.smb.internal.CommonServerMessageBlockResponse;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComClose;
+import org.codelibs.jcifs.smb.internal.smb1.com.SmbComNTCreateAndX;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndX;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -261,21 +263,54 @@ class SmbTreeConnectionTest {
     @Test
     @DisplayName("ensureDFSResolved leaves a request that names no path alone on a tree reached through DFS")
     void ensureDFSResolved_pathlessRequestInDomainDfs_noop() throws Exception {
-        final SmbTreeConnection c = spy(newConn());
         final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/"));
+        final SmbTreeConnection c = referredConnection(loc, "target", "elsewhere");
+
+        // a read, like the continuation of a directory search, names an open handle rather than a path
+        assertSame(loc, c.ensureDFSResolved(loc, mock(SmbComReadAndX.class)));
+    }
+
+    @Test
+    @DisplayName("ensureDFSResolved accepts a path on the server and share a tree was referred to")
+    void ensureDFSResolved_pathOnTheReferredShare_noop() throws Exception {
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/file"));
+        final SmbTreeConnection c = referredConnection(loc, "SHARE", "SERVER");
+
+        assertSame(loc, c.ensureDFSResolved(loc, pathRequest()));
+    }
+
+    @Test
+    @DisplayName("ensureDFSResolved rejects a path on the same share name of another server")
+    void ensureDFSResolved_pathOnAnotherServer_rejected() throws Exception {
+        final SmbResourceLocatorImpl loc = new SmbResourceLocatorImpl(ctx, smbUrl("smb://server/share/file"));
+        final SmbTreeConnection c = referredConnection(loc, "share", "elsewhere");
+
+        assertThrows(CIFSException.class, () -> c.ensureDFSResolved(loc, pathRequest()));
+    }
+
+    /** A connection whose tree was reached through a DFS referral to the given share and server. */
+    private SmbTreeConnection referredConnection(final SmbResourceLocatorImpl loc, final String share, final String server)
+            throws Exception {
+        final SmbTreeConnection c = spy(newConn());
         final SmbTreeImpl tree = mock(SmbTreeImpl.class);
         when(tree.acquire()).thenReturn(tree);
         when(tree.acquire(false)).thenReturn(tree);
         when(tree.isInDomainDfs()).thenReturn(true);
+        when(tree.getShare()).thenReturn(share);
         setTree(c, tree);
         final SmbTreeHandleImpl handle = mock(SmbTreeHandleImpl.class);
         final SmbSessionImpl session = mock(SmbSessionImpl.class);
         when(handle.getSession()).thenReturn(session);
+        when(session.getTargetHost()).thenReturn(server);
         when(session.getTransport()).thenReturn(mock(SmbTransportImpl.class));
         doReturn(handle).when(c).connectWrapException(loc);
+        return c;
+    }
 
-        // a read, like the continuation of a directory search, names an open handle rather than a path
-        assertSame(loc, c.ensureDFSResolved(loc, mock(SmbComReadAndX.class)));
+    private static SmbComNTCreateAndX pathRequest() {
+        final SmbComNTCreateAndX request = mock(SmbComNTCreateAndX.class);
+        when(request.getPath()).thenReturn("\\file");
+        return request;
     }
 
     @Test
