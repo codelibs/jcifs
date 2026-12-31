@@ -430,6 +430,92 @@ class TransportTest {
         assertSame(response, connection.sendrecv(mock(Request.class), response, params));
     }
 
+    /** A transport that loses its connection when told to, or once a request has been sent and is waited for. */
+    static class LostWhileHeldTransport extends TestableTransport {
+        private final BlockingQueue<Boolean> loss = new LinkedBlockingQueue<>();
+        private final boolean endOfStream;
+        private volatile Thread caller;
+        private volatile Thread receiver;
+
+        LostWhileHeldTransport(final boolean endOfStream) {
+            this.endOfStream = endOfStream;
+        }
+
+        @Override
+        protected Long peekKey() throws IOException {
+            this.receiver = Thread.currentThread();
+            try {
+                this.loss.take();
+                while (this.caller != null && this.caller.getState() != Thread.State.TIMED_WAITING) {
+                    Thread.onSpinWait();
+                }
+            } catch (final InterruptedException e) {
+                throw new IOException(e);
+            }
+            if (this.endOfStream) {
+                return null;
+            }
+            throw new IOException("connection reset");
+        }
+
+        @Override
+        protected void doSend(final Request request) {
+            if (this.loss.isEmpty() && this.caller == null && this.receiver.getState() != Thread.State.BLOCKED) {
+                this.caller = Thread.currentThread();
+                this.loss.add(Boolean.TRUE);
+            }
+        }
+
+        @Override
+        protected int getResponseTimeout(final Request request) {
+            return 5000;
+        }
+    }
+
+    static Stream<Arguments> responsesAndLosses() {
+        return Stream.of(false, true).flatMap(endOfStream -> responses().map(response -> Arguments.of(response, endOfStream)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("responsesAndLosses")
+    @Timeout(20)
+    @DisplayName("a caller holding the transport learns at once that the connection is lost under its request")
+    void lossIsReportedToACallerHoldingTheTransport(final Response response, final boolean endOfStream) throws Exception {
+        final LostWhileHeldTransport connection = new LostWhileHeldTransport(endOfStream);
+        connection.connect(5000);
+        // the receiver starts on its own thread, and the request must not be sent before it reads
+        while (connection.receiver == null) {
+            Thread.onSpinWait();
+        }
+
+        // session setup and tree connect wait for their replies like this
+        synchronized (connection) {
+            final TransportException error = assertThrows(TransportException.class,
+                    () -> connection.sendrecv(mock(Request.class), response, Collections.emptySet()));
+            assertFalse(error instanceof RequestTimeoutException, "waited out the timeout");
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("responsesAndLosses")
+    @Timeout(20)
+    @DisplayName("a request made on a transport whose connection is already lost does not wait for a reply")
+    void requestAfterTheLossFailsAtOnce(final Response response, final boolean endOfStream) throws Exception {
+        final LostWhileHeldTransport connection = new LostWhileHeldTransport(endOfStream);
+        connection.connect(5000);
+
+        synchronized (connection) {
+            connection.loss.add(Boolean.TRUE);
+            // until the receiver has noticed, and stopped to wait for the transport
+            while (connection.receiver == null || connection.receiver.getState() != Thread.State.BLOCKED) {
+                Thread.onSpinWait();
+            }
+            final TransportException error = assertThrows(TransportException.class,
+                    () -> connection.sendrecv(mock(Request.class), response, Collections.emptySet()));
+            assertFalse(error instanceof RequestTimeoutException, "waited out the timeout");
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = { false, true })
     void interruptLeavesSharedTransportUsable(final boolean noTimeout) throws IOException {

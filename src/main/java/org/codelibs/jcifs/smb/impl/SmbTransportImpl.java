@@ -1143,7 +1143,10 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                                     chain == request && next == null && chain instanceof final CreditAdjustableRequest c
                                             && c.getCreditCharge() > 1 && c.isCreditAdjustmentAllowed() ? c : null;
                             final int required = adjustable == null ? cost : 1;
-                            if (params.contains(RequestParam.NO_TIMEOUT)) {
+                            // nothing grants a credit on a lost connection: go without one, and let sending report the loss
+                            if (isConnectionLost()) {
+                                log.debug("Not waiting for credits on a lost connection");
+                            } else if (params.contains(RequestParam.NO_TIMEOUT)) {
                                 this.credits.acquire(required);
                             } else if (!this.credits.tryAcquire(required, getResponseTimeout(chain), TimeUnit.MILLISECONDS)) {
                                 throw new SmbException("Failed to acquire credits in time");
@@ -2452,6 +2455,7 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 resp.setBuffer(txbuf);
 
                 this.response_map.put(k, resp);
+                failIfLost(resp);
 
                 /*
                  * Send multiple fragments

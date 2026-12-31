@@ -109,6 +109,9 @@ public abstract class Transport implements Runnable, AutoCloseable {
     protected String name = "Transport" + id++;
     private volatile Thread thread;
     private volatile TransportException te;
+    /** The receiver that gave its connection up, and why. It stays the current one until another connection is made. */
+    private volatile Thread lostReceiver;
+    private volatile Exception lossCause;
     private final TransportConnector connector = new TransportConnector();
 
     /**
@@ -377,6 +380,7 @@ public abstract class Transport implements Runnable, AutoCloseable {
 
             curResp.setMid(k);
             this.response_map.put(k, curResp);
+            failIfLost(curResp);
 
             final Request next = curReq.getNext();
             if (next == null) {
@@ -509,11 +513,6 @@ public abstract class Transport implements Runnable, AutoCloseable {
                         throw e;
                     }
                     if (key == null) {
-                        synchronized (this) {
-                            for (final Response response : this.response_map.values()) {
-                                response.error();
-                            }
-                        }
                         throw new IOException("end of stream");
                     }
 
@@ -539,6 +538,12 @@ public abstract class Transport implements Runnable, AutoCloseable {
                     log.debug("socket timeout in non peek state", ex);
                 } else {
                     log.debug("recv failed", ex);
+                }
+
+                // Session setup and tree connect wait for their replies while holding this transport, so they have to be
+                // told of the loss before it is locked to tear the connection down
+                if (!timeout) {
+                    failPending(ex);
                 }
 
                 synchronized (this) {
@@ -572,6 +577,39 @@ public abstract class Transport implements Runnable, AutoCloseable {
             }
         }
 
+    }
+
+    /**
+     * Whether the receiver of the current connection has given up, so that nothing more arrives on it.
+     *
+     * @return true if the connection is lost
+     */
+    protected final boolean isConnectionLost() {
+        final Thread lost = this.lostReceiver;
+        return lost != null && lost == this.thread;
+    }
+
+    /**
+     * Fails a response that has just been registered if the receiver gave up before there was anything here for
+     * it to tell.
+     *
+     * @param response the response of a request about to be sent
+     */
+    protected final void failIfLost(final Response response) {
+        if (isConnectionLost()) {
+            response.exception(this.lossCause);
+        }
+    }
+
+    /** Fails what is waited for, and what will be, on the connection that the calling receiver served. */
+    private void failPending(final Exception cause) {
+        this.lossCause = cause;
+        this.lostReceiver = Thread.currentThread();
+        for (final Response response : this.response_map.values()) {
+            if (!isComplete(response)) {
+                response.exception(cause);
+            }
+        }
     }
 
     /**
