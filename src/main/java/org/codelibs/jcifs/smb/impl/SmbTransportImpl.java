@@ -1028,11 +1028,16 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                  * "NBSS Continuation Message" frame according to WireShark
                  */
 
-                if (smb instanceof final ServerMessageBlock2 smb2Message && smb2Message.isEncrypt()) {
-                    writeEncrypted(smb2Message, buffer, n);
-                } else {
-                    this.out.write(buffer, 0, 4 + n);
-                    this.out.flush();
+                try {
+                    if (smb instanceof final ServerMessageBlock2 smb2Message && smb2Message.isEncrypt()) {
+                        writeEncrypted(smb2Message, buffer, n);
+                    } else {
+                        this.out.write(buffer, 0, 4 + n);
+                        this.out.flush();
+                    }
+                } catch (final SocketException e) {
+                    // the message did not go out whole, so this is a lost connection like any other to retry
+                    throw new TransportException("Failed to send on " + this.name, e);
                 }
             }
         } finally {
