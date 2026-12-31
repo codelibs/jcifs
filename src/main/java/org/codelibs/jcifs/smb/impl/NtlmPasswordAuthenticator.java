@@ -38,6 +38,7 @@ import org.codelibs.jcifs.smb.RuntimeCIFSException;
 import org.codelibs.jcifs.smb.spnego.NegTokenInit;
 import org.codelibs.jcifs.smb.util.Crypto;
 import org.codelibs.jcifs.smb.util.Strings;
+import org.codelibs.jcifs.smb.util.SmbUpcase;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -576,8 +577,8 @@ public class NtlmPasswordAuthenticator implements Principal, CredentialsInternal
                 }
 
                 MessageDigest hmac = Crypto.getHMACT64(ntHash);
-                hmac.update(Strings.getUNIBytes(this.username.toUpperCase(Locale.ROOT)));
-                hmac.update(Strings.getUNIBytes(this.domain.toUpperCase(Locale.ROOT)));
+                hmac.update(Strings.getUNIBytes(SmbUpcase.toUpperCase(this.username)));
+                hmac.update(Strings.getUNIBytes(SmbUpcase.toUpperCase(this.domain)));
                 byte[] ntlmv2Hash = hmac.digest();
                 hmac = Crypto.getHMACT64(ntlmv2Hash);
                 hmac.update(chlng);

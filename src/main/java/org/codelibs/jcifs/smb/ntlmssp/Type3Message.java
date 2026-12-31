@@ -24,7 +24,6 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.Locale;
 
 import javax.crypto.Cipher;
 
@@ -39,6 +38,7 @@ import org.codelibs.jcifs.smb.ntlmssp.av.AvSingleHost;
 import org.codelibs.jcifs.smb.ntlmssp.av.AvTargetName;
 import org.codelibs.jcifs.smb.ntlmssp.av.AvTimestamp;
 import org.codelibs.jcifs.smb.util.Crypto;
+import org.codelibs.jcifs.smb.util.SmbUpcase;
 
 /**
  * Represents an NTLMSSP Type-3 message.
@@ -605,14 +605,14 @@ public class Type3Message extends NtlmMessage {
         final String userName = getUser();
         byte[] userBytes = null;
         if (userName != null && userName.length() != 0) {
-            userBytes = unicode ? userName.getBytes(UNI_ENCODING) : userName.toUpperCase(Locale.ROOT).getBytes(oemCp);
+            userBytes = unicode ? userName.getBytes(UNI_ENCODING) : SmbUpcase.toUpperCase(userName).getBytes(oemCp);
             size += userBytes.length;
         }
 
         final String workstationName = getWorkstation();
         byte[] workstationBytes = null;
         if (workstationName != null && workstationName.length() != 0) {
-            workstationBytes = unicode ? workstationName.getBytes(UNI_ENCODING) : workstationName.toUpperCase(Locale.ROOT).getBytes(oemCp);
+            workstationBytes = unicode ? workstationName.getBytes(UNI_ENCODING) : SmbUpcase.toUpperCase(workstationName).getBytes(oemCp);
             size += workstationBytes.length;
         }
 

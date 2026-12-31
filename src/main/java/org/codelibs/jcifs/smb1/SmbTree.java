@@ -18,8 +18,7 @@
 
 package org.codelibs.jcifs.smb1;
 
-import java.util.Locale;
-
+import org.codelibs.jcifs.smb.util.SmbUpcase;
 import org.codelibs.jcifs.smb1.util.LogStream;
 
 class SmbTree {
@@ -43,7 +42,7 @@ class SmbTree {
 
     SmbTree(final SmbSession session, final String share, final String service) {
         this.session = session;
-        this.share = share.toUpperCase(Locale.ROOT);
+        this.share = SmbUpcase.toUpperCase(share);
         if (service != null && !service.startsWith("??")) {
             this.service = service;
         }

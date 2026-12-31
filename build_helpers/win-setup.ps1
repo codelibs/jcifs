@@ -76,6 +76,22 @@ foreach ($user in $testUsers) {
     }
 }
 
+Write-Host 'Creating the fixtures for the name-uppercasing tests'
+# An account and a share whose names String.toUpperCase would change in a way
+# Windows does not. Built from code points so that the script does not depend on
+# how it is decoded.
+$unicodeUser = 'u' + [char]0x00DF + [char]0x0131 + [char]0x00B5
+$unicodeShare = 'stra' + [char]0x00DF + 'e'
+if (-not (Get-LocalUser -Name $unicodeUser -ErrorAction SilentlyContinue)) {
+    New-LocalUser -Name $unicodeUser -Password $securePassword -PasswordNeverExpires -AccountNeverExpires `
+        -UserMayNotChangePassword -Description 'jcifs integration test account' | Out-Null
+}
+icacls (Join-Path $Root 'users') /grant "${unicodeUser}:(OI)(CI)F" /T /Q | Out-Null
+Grant-SmbShareAccess -Name 'users' -AccountName $unicodeUser -AccessRight Full -Force | Out-Null
+if (-not (Get-SmbShare -Name $unicodeShare -ErrorAction SilentlyContinue)) {
+    New-SmbShare -Name $unicodeShare -Path (Join-Path $Root 'public') -FullAccess $testUsers -EncryptData $false | Out-Null
+}
+
 Write-Host 'Requiring SMB signing'
 Set-SmbServerConfiguration -RequireSecuritySignature $true -Force
 

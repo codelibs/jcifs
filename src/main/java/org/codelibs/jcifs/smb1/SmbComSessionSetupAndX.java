@@ -18,7 +18,7 @@
 
 package org.codelibs.jcifs.smb1;
 
-import java.util.Locale;
+import org.codelibs.jcifs.smb.util.SmbUpcase;
 
 class SmbComSessionSetupAndX extends AndXServerMessageBlock {
 
@@ -77,9 +77,9 @@ class SmbComSessionSetupAndX extends AndXServerMessageBlock {
                 }
                 accountName = auth.username;
                 if (useUnicode) {
-                    accountName = accountName.toUpperCase(Locale.ROOT);
+                    accountName = SmbUpcase.toUpperCase(accountName);
                 }
-                primaryDomain = auth.domain.toUpperCase(Locale.ROOT);
+                primaryDomain = SmbUpcase.toUpperCase(auth.domain);
             } else if (cred instanceof byte[]) {
                 blob = (byte[]) cred;
             } else {
@@ -93,9 +93,9 @@ class SmbComSessionSetupAndX extends AndXServerMessageBlock {
             ntHash = new byte[0];
             accountName = auth.username;
             if (useUnicode) {
-                accountName = accountName.toUpperCase(Locale.ROOT);
+                accountName = SmbUpcase.toUpperCase(accountName);
             }
-            primaryDomain = auth.domain.toUpperCase(Locale.ROOT);
+            primaryDomain = SmbUpcase.toUpperCase(auth.domain);
         } else {
             throw new SmbException("Unsupported");
         }

@@ -19,7 +19,6 @@ package org.codelibs.jcifs.smb.impl;
 
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
-import java.util.Locale;
 
 import javax.crypto.Cipher;
 import javax.crypto.ShortBufferException;
@@ -28,6 +27,7 @@ import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.util.Crypto;
 import org.codelibs.jcifs.smb.util.Encdec;
 import org.codelibs.jcifs.smb.util.Strings;
+import org.codelibs.jcifs.smb.util.SmbUpcase;
 
 /**
  * Internal use only
@@ -121,7 +121,7 @@ public final class NtlmUtil {
      */
     public static byte[] nTOWFv2(final String domain, final String username, final byte[] passwordHash) {
         final MessageDigest hmac = Crypto.getHMACT64(passwordHash);
-        hmac.update(Strings.getUNIBytes(username.toUpperCase(Locale.ROOT)));
+        hmac.update(Strings.getUNIBytes(SmbUpcase.toUpperCase(username)));
         hmac.update(Strings.getUNIBytes(domain));
         return hmac.digest();
     }
@@ -218,8 +218,8 @@ public final class NtlmUtil {
             final byte[] clientChallenge) throws GeneralSecurityException {
         final byte[] response = new byte[24];
         MessageDigest hmac = Crypto.getHMACT64(passwordHash);
-        hmac.update(Strings.getUNIBytes(user.toUpperCase(Locale.ROOT)));
-        hmac.update(Strings.getUNIBytes(domain.toUpperCase(Locale.ROOT)));
+        hmac.update(Strings.getUNIBytes(SmbUpcase.toUpperCase(user)));
+        hmac.update(Strings.getUNIBytes(SmbUpcase.toUpperCase(domain)));
         hmac = Crypto.getHMACT64(hmac.digest());
         hmac.update(challenge);
         hmac.update(clientChallenge);

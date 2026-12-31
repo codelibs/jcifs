@@ -21,10 +21,10 @@ package org.codelibs.jcifs.smb.ntlmssp;
 
 import java.io.IOException;
 import java.util.HashMap;
-import java.util.Locale;
 import java.util.Map;
 
 import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.util.SmbUpcase;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -308,7 +308,7 @@ public class Type2Message extends NtlmMessage {
         if (getFlag(NTLMSSP_REQUEST_TARGET)) {
             if (targetName != null && targetName.length() != 0) {
                 targetBytes = (flags & NTLMSSP_NEGOTIATE_UNICODE) != 0 ? targetName.getBytes(UNI_ENCODING)
-                        : targetName.toUpperCase(Locale.ROOT).getBytes(getOEMEncoding());
+                        : SmbUpcase.toUpperCase(targetName).getBytes(getOEMEncoding());
                 size += targetBytes.length;
             } else {
                 flags &= 0xffffffff ^ NTLMSSP_REQUEST_TARGET;
