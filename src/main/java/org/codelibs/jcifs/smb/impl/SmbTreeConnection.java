@@ -278,10 +278,11 @@ class SmbTreeConnection {
             final T response, final Set<RequestParam> params) throws CIFSException {
         CIFSException last = null;
         final RequestWithPath rpath = request instanceof RequestWithPath r ? r : null;
-        final String savedPath = rpath != null ? rpath.getPath() : null;
+        String savedPath = rpath != null ? rpath.getPath() : null;
         final String savedFullPath = rpath != null ? rpath.getFullUNCPath() : null;
 
-        final String fullPath = "\\" + loc.getServerWithDfs() + "\\" + loc.getShare() + loc.getUNCPath();
+        String uncPath = loc.getUNCPath();
+        String fullPath = "\\" + loc.getServerWithDfs() + "\\" + loc.getShare() + uncPath;
         final int maxRetries = this.ctx.getConfig().getMaxRequestRetries();
         for (int retries = 1; retries <= maxRetries; retries++) {
 
@@ -341,6 +342,12 @@ class SmbTreeConnection {
                 // resolveDfs() and tree.send() modify the request packet.
                 // I want to restore it before retrying. request.reset()
                 // restores almost everything that was modified, except the path.
+                if (!Objects.equals(uncPath, loc.getUNCPath())) {
+                    // a referral has moved the location: the path from before it names another file on that share
+                    uncPath = loc.getUNCPath();
+                    savedPath = rpath.getPath();
+                    fullPath = "\\" + loc.getServerWithDfs() + "\\" + loc.getShare() + uncPath;
+                }
                 rpath.setPath(savedPath);
                 rpath.setFullUNCPath(rpath.getDomain(), rpath.getServer(), savedFullPath);
             }
@@ -627,7 +634,7 @@ class SmbTreeConnection {
                 if (SmbUpcase.equalNames(loc.getShare(), t.getShare())) {
                     try (SmbSessionImpl session = t.getSession()) {
                         targetDomain = session.getTargetDomain();
-                        if (!session.isFailed()) {
+                        if (!session.isFailed() && (referral == null || referral.getServer().equalsIgnoreCase(session.getTargetHost()))) {
                             try (SmbTransportImpl trans = session.getTransport();
                                     SmbTreeImpl ct = connectTree(loc, host, t.getShare(), trans, t, null)) {
                                 switchTree(ct);
@@ -901,7 +908,7 @@ class SmbTreeConnection {
             setReferredPath(loc, request, dunc);
         }
 
-        if (SmbUpcase.equalNames(t.getShare(), referral.getShare())) {
+        if (isTreeOf(session, t, referral.getServer(), referral.getShare())) {
             return;
         }
         // this should only happen for standalone roots or if the DC/domain root lookup failed
@@ -936,8 +943,11 @@ class SmbTreeConnection {
      * tree do not apply to it. The files listed there carry the referral of their directory.
      */
     private static boolean isOnReferredShare(final SmbResourceLocatorImpl loc, final SmbSessionImpl session, final SmbTreeImpl t) {
-        final String server = loc.getServerWithDfs();
-        return server != null && server.equalsIgnoreCase(session.getTargetHost()) && SmbUpcase.equalNames(t.getShare(), loc.getShare());
+        return isTreeOf(session, t, loc.getServerWithDfs(), loc.getShare());
+    }
+
+    private static boolean isTreeOf(final SmbSessionImpl session, final SmbTreeImpl t, final String server, final String share) {
+        return server != null && server.equalsIgnoreCase(session.getTargetHost()) && SmbUpcase.equalNames(t.getShare(), share);
     }
 
     /**
