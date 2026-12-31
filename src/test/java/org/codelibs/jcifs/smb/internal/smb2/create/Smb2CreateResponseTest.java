@@ -254,6 +254,26 @@ class Smb2CreateResponseTest {
     }
 
     @Test
+    void prepare_setsFileId_onEveryPartStillToBeSent() throws Exception {
+        Configuration config = Mockito.mock(Configuration.class);
+        Smb2CreateResponse resp = new Smb2CreateResponse(config, "x");
+        byte[] fileId = new byte[16];
+        Arrays.fill(fileId, (byte) 0x5A);
+        byte[] body = buildCreateBodyNoContexts((byte) 0, (byte) 0, 0, 0L, 0L, 0L, 0L, 0L, 0L, 0, fileId);
+        resp.decode(buildPacket(buildSmb2Header(), body, null, null), 0, false);
+        CommonServerMessageBlockRequest next =
+                mock(CommonServerMessageBlockRequest.class, withSettings().extraInterfaces(RequestWithFileId.class));
+        CommonServerMessageBlockRequest last =
+                mock(CommonServerMessageBlockRequest.class, withSettings().extraInterfaces(RequestWithFileId.class));
+        Mockito.doReturn(last).when(next).getNext();
+
+        resp.prepare(next);
+
+        verify((RequestWithFileId) next).setFileId(eq(fileId));
+        verify((RequestWithFileId) last).setFileId(eq(fileId));
+    }
+
+    @Test
     void prepare_doesNothing_whenNotReceived() {
         Configuration config = Mockito.mock(Configuration.class);
         Smb2CreateResponse resp = new Smb2CreateResponse(config, "x");
