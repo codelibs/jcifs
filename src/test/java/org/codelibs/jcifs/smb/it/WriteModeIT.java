@@ -31,6 +31,7 @@ import org.codelibs.jcifs.smb.impl.NtStatus;
 import org.codelibs.jcifs.smb.impl.SmbException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.it.env.DialectMatrix;
+import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -103,6 +104,7 @@ class WriteModeIT extends AbstractSmbIT {
         assertTrue(source.exists(), "the refused rename should have left the source alone");
     }
 
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("renaming onto an existing file replaces it when asked")
     void renameOntoExistingReplacesWhenAsked() throws Exception {

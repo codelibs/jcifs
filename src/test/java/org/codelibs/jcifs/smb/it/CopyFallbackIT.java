@@ -31,6 +31,7 @@ import org.codelibs.jcifs.smb.DialectVersion;
 import org.codelibs.jcifs.smb.impl.SmbCopyUtilProbe;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.it.env.DialectMatrix;
+import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -203,6 +204,7 @@ class CopyFallbackIT extends AbstractSmbIT {
         }
     }
 
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("a copy across two shares on one server is handed to the server")
     void crossShareCopyIsHandedToTheServer() throws Exception {

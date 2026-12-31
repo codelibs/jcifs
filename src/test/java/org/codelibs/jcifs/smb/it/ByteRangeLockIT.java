@@ -23,9 +23,11 @@ import java.util.Properties;
 import java.util.concurrent.TimeUnit;
 
 import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.DialectVersion;
 import org.codelibs.jcifs.smb.impl.SmbException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.impl.SmbRandomAccessFile;
+import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.codelibs.jcifs.smb.it.env.TcpRelay;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -40,6 +42,7 @@ import org.junit.jupiter.api.Test;
  * {@code ssnLimit=1} keeps that off the pooled connection the holder is using.
  * </p>
  */
+@RequiresDialect(DialectVersion.SMB202)
 class ByteRangeLockIT extends AbstractSmbIT {
 
     /** Generous, because it only bounds a wait that normally ends on the first attempt. */

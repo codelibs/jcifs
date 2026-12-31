@@ -37,6 +37,8 @@ class DirFileEntryEnumIterator1 extends DirFileEntryEnumIteratorBase {
 
     private Trans2FindNext2 nextRequest;
     private Trans2FindFirst2Response response;
+    // the tree connection the search was opened on
+    private long treeId;
 
     public DirFileEntryEnumIterator1(final SmbTreeHandleImpl th, final SmbResource parent, final String wildcard,
             final ResourceNameFilter filter, final int searchAttributes) throws CIFSException {
@@ -62,6 +64,7 @@ class DirFileEntryEnumIterator1 extends DirFileEntryEnumIteratorBase {
         try {
             th.send(new Trans2FindFirst2(th.getConfig(), unc, this.getWildcard(), this.getSearchAttributes(), th.getConfig().getListCount(),
                     th.getConfig().getListSize() - FIND_OVERHEAD), this.response);
+            this.treeId = th.getTreeId();
 
             this.nextRequest = new Trans2FindNext2(th.getConfig(), this.response.getSid(), this.response.getResumeKey(),
                     this.response.getLastName(), th.getConfig().getListCount(), th.getConfig().getListSize() - FIND_OVERHEAD);
@@ -100,17 +103,36 @@ class DirFileEntryEnumIterator1 extends DirFileEntryEnumIteratorBase {
      */
     @Override
     protected boolean fetchMore() throws CIFSException {
+        checkSearch(null);
         this.nextRequest.reset(this.response.getResumeKey(), this.response.getLastName());
         this.response.reset();
         try {
             getTreeHandle().send(this.nextRequest, this.response);
-            return this.response.getStatus() != NtStatus.NT_STATUS_NO_MORE_FILES;
         } catch (final SmbException e) {
+            checkSearch(e);
             if (e.getNtStatus() == NtStatus.NT_STATUS_NO_MORE_FILES) {
                 log.debug("No more entries", e);
                 return false;
             }
             throw e;
+        }
+        checkSearch(null);
+        return this.response.getStatus() != NtStatus.NT_STATUS_NO_MORE_FILES;
+    }
+
+    /*
+     * A search does not outlive its connection, and a request on the next one is answered without regard to it: Samba
+     * reports that there are no more files, which would pass for the end of the listing, and the search ID may by then
+     * be another listing's. A connection that has dropped keeps its tree number until the next request sets it up
+     * again, so both are checked.
+     */
+    private boolean searchIsLost(final SmbTreeHandleImpl th) throws CIFSException {
+        return !th.isConnected() || th.getTreeId() != this.treeId;
+    }
+
+    private void checkSearch(final SmbException cause) throws CIFSException {
+        if (searchIsLost(getTreeHandle())) {
+            throw new SmbException("The connection was lost while listing " + getParent().getLocator().getUNCPath(), cause);
         }
     }
 
@@ -133,8 +155,8 @@ class DirFileEntryEnumIterator1 extends DirFileEntryEnumIteratorBase {
             @SuppressWarnings("resource")
             final SmbTreeHandleImpl th = getTreeHandle();
             // there is no search to close unless the first request came back, and asking all the same would have a
-            // caller that was just interrupted wait for the server again
-            if (this.nextRequest != null) {
+            // caller that was just interrupted wait for the server again; nor is there once the connection is lost
+            if (this.nextRequest != null && !searchIsLost(th)) {
                 th.send(new SmbComFindClose2(th.getConfig(), this.response.getSid()), new SmbComBlankResponse(th.getConfig()));
             }
         } catch (final SmbException se) {

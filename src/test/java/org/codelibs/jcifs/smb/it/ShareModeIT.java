@@ -30,6 +30,7 @@ import org.codelibs.jcifs.smb.impl.NtStatus;
 import org.codelibs.jcifs.smb.impl.SmbException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.it.env.DialectMatrix;
+import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -99,6 +100,8 @@ class ShareModeIT extends AbstractSmbIT {
         assertTrue(file.exists(), "the refused delete should have left the file in place");
     }
 
+    // Samba refuses an SMB1 delete of an open file whatever its holder shares
+    @RequiresDialect(DialectVersion.SMB202)
     @Test
     @DisplayName("deleting a file held with FILE_SHARE_DELETE succeeds")
     void deleteSucceedsWhileTheFileIsHeldWithShareDelete() throws Exception {

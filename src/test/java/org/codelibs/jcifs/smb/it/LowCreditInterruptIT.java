@@ -28,9 +28,11 @@ import java.util.Properties;
 import java.util.Random;
 
 import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.DialectVersion;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.impl.SmbRandomAccessFile;
 import org.codelibs.jcifs.smb.it.env.RequiresBackend;
+import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.codelibs.jcifs.smb.it.env.SmbBackend;
 import org.codelibs.jcifs.smb.it.env.SmbServerResolver;
 import org.codelibs.jcifs.smb.it.env.TcpRelay;
@@ -54,6 +56,8 @@ import org.testcontainers.images.builder.Transferable;
  * The shared server allows thousands, so this class starts its own from the same image.
  * </p>
  */
+// credits are an SMB2 matter
+@RequiresDialect(DialectVersion.SMB202)
 @RequiresBackend(SmbBackend.SAMBA)
 class LowCreditInterruptIT extends AbstractSmbIT {
 

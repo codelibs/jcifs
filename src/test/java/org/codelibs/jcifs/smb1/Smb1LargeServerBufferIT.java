@@ -40,8 +40,8 @@ import org.testcontainers.images.builder.Transferable;
  * SMB1 against a server that advertises a buffer of more than 64 KiB, with client buffers configured as large.
  *
  * <p>
- * Samba does not advertise one, so a relay rewrites MaxBufferSize in its NEGOTIATE reply. The rest of the suite does
- * not speak SMB1, so this class starts its own server from the same image. It lives in this package to set the buffer
+ * Samba does not advertise one, so a relay rewrites MaxBufferSize in its NEGOTIATE reply. The shared server does
+ * not normally accept SMB1, so this class starts its own server from the same image. It lives in this package to set the buffer
  * sizes of the legacy transport, which are otherwise read from system properties once for the whole JVM.
  * </p>
  */
