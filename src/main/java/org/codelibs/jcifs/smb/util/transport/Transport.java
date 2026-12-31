@@ -549,7 +549,7 @@ public abstract class Transport implements Runnable, AutoCloseable {
                     while (iterator.hasNext()) {
                         final Response resp = iterator.next().getValue();
                         // a reply that has arrived stands, even if its caller has not taken it yet
-                        if (!resp.isReceived()) {
+                        if (!isComplete(resp)) {
                             resp.exception(ex);
                             notified = true;
                         }
@@ -566,6 +566,16 @@ public abstract class Transport implements Runnable, AutoCloseable {
             }
         }
 
+    }
+
+    /**
+     * Whether a reply has arrived in full, so that losing the connection takes nothing from its caller.
+     *
+     * @param response the response of a request that is still waited for
+     * @return whether the response is complete
+     */
+    protected boolean isComplete(final Response response) {
+        return response.isReceived();
     }
 
     /*
