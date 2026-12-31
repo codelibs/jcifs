@@ -258,6 +258,8 @@ public abstract class ServerMessageBlock implements CommonServerMessageBlockRequ
     protected int tid = 0xFFFF;
     private boolean useUnicode, forceUnicode, extendedSecurity;
     private volatile boolean received;
+    /** Set once the caller has stopped waiting, from when the arrays it handed in are its own again. */
+    private volatile boolean abandoned;
     private int signSeq;
     private boolean verifyFailed;
     /**
@@ -982,6 +984,28 @@ public abstract class ServerMessageBlock implements CommonServerMessageBlockRequ
         return this.config;
     }
 
+    @Override
+    public final synchronized void abandon() {
+        this.abandoned = true;
+    }
+
+    /**
+     * Copies part of a reply into an array the caller handed in, unless the caller has stopped waiting for it. Shares
+     * the monitor of {@link #abandon()}, so nothing is written once that has returned.
+     *
+     * @param src the reply
+     * @param srcPos where the part starts
+     * @param dst the caller's array
+     * @param dstPos where to put it
+     * @param length how long it is
+     */
+    protected final synchronized void copyToCaller(final byte[] src, final int srcPos, final byte[] dst, final int dstPos,
+            final int length) {
+        if (!this.abandoned) {
+            System.arraycopy(src, srcPos, dst, dstPos, length);
+        }
+    }
+
     /**
      *
      */
@@ -991,6 +1015,7 @@ public abstract class ServerMessageBlock implements CommonServerMessageBlockRequ
         this.flags2 = 0;
         this.errorCode = 0;
         this.received = false;
+        this.abandoned = false;
         // a request that is sent again reuses its response, which must not still carry the last attempt's failure
         this.isError = false;
         this.exception = null;

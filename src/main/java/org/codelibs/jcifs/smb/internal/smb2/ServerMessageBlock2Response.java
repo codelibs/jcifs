@@ -41,6 +41,8 @@ public abstract class ServerMessageBlock2Response extends ServerMessageBlock2 im
 
     private byte[] requestSignature;
     private boolean received;
+    /** Set once the caller has stopped waiting, from when the arrays it handed in are its own again. */
+    private volatile boolean abandoned;
     private boolean error;
     private Long expiration;
 
@@ -116,6 +118,28 @@ public abstract class ServerMessageBlock2Response extends ServerMessageBlock2 im
         }
     }
 
+    @Override
+    public final synchronized void abandon() {
+        this.abandoned = true;
+    }
+
+    /**
+     * Copies part of a reply into an array the caller handed in, unless the caller has stopped waiting for it. Shares
+     * the monitor of {@link #abandon()}, so nothing is written once that has returned.
+     *
+     * @param src the reply
+     * @param srcPos where the part starts
+     * @param dst the caller's array
+     * @param dstPos where to put it
+     * @param length how long it is
+     */
+    protected final synchronized void copyToCaller(final byte[] src, final int srcPos, final byte[] dst, final int dstPos,
+            final int length) {
+        if (!this.abandoned) {
+            System.arraycopy(src, srcPos, dst, dstPos, length);
+        }
+    }
+
     /**
      * {@inheritDoc}
      *
@@ -125,6 +149,7 @@ public abstract class ServerMessageBlock2Response extends ServerMessageBlock2 im
     public void reset() {
         super.reset();
         this.received = false;
+        this.abandoned = false;
     }
 
     /**
