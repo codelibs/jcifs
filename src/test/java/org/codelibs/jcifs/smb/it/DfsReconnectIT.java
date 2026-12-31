@@ -327,6 +327,8 @@ class DfsReconnectIT extends AbstractSmbIT {
             // from here on the referrals are known
             assertEquals("target file contents\n", read(context, url));
             relay.dropConnections();
+            // the client notices on its reader thread; a request sent before that does not connect again this way
+            Thread.sleep(500);
             final AtomicBoolean armed = dropAtTreeConnect(relay, "dfs2");
             armed.set(true);
 
