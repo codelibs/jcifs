@@ -421,4 +421,17 @@ class DirFileEntryEnumIteratorBaseTest {
         assertThrows(NullPointerException.class,
                 () -> TestIterator.create(nullTree, parent, "*", null, 0, entry("a"), List.of(new FileEntry[][] { new FileEntry[] {} })));
     }
+
+    @Test
+    @DisplayName("pages the name filter rejects do not end the listing")
+    void rejectedPagesDoNotEndTheListing() throws Exception {
+        stubAcquireReturnsSelf();
+        final TestIterator it = TestIterator.create(tree, parent, "*", (p, name) -> name.startsWith("keep"), 0, entry("keep-first"),
+                List.of(new FileEntry[][] { { entry("a") }, { entry("b") }, { entry("c") }, { entry("keep-last") } }));
+
+        assertEquals("keep-first", it.next().getName());
+        assertTrue(it.hasNext(), "the listing ended at the first page the filter rejected");
+        assertEquals("keep-last", it.next().getName());
+        assertFalse(it.hasNext());
+    }
 }

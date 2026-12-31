@@ -128,7 +128,8 @@ public class Smb2IoctlRequest extends ServerMessageBlock2Request<Smb2IoctlRespon
         super(config, SMB2_IOCTL);
         this.controlCode = controlCode;
         this.fileId = fileId;
-        this.maxOutputResponse = config.getTransactionBufferSize() & ~0x7;
+        // no more than the single credit this request is charged covers
+        this.maxOutputResponse = Math.min(config.getTransactionBufferSize(), CREDIT_PAYLOAD_UNIT) & ~0x7;
         this.outputBuffer = null;
     }
 

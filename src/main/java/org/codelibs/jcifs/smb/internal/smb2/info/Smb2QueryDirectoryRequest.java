@@ -111,8 +111,9 @@ public class Smb2QueryDirectoryRequest extends ServerMessageBlock2Request<Smb2Qu
      */
     public Smb2QueryDirectoryRequest(final Configuration config, final byte[] fileId) {
         super(config, SMB2_QUERY_DIRECTORY);
-        this.outputBufferLength =
-                Math.min(config.getMaximumBufferSize(), config.getListSize()) - Smb2QueryDirectoryResponse.OVERHEAD & ~0x7;
+        // no more than the single credit this request is charged covers
+        this.outputBufferLength = Math.min(Math.min(config.getMaximumBufferSize(), config.getListSize()), CREDIT_PAYLOAD_UNIT)
+                - Smb2QueryDirectoryResponse.OVERHEAD & ~0x7;
         this.fileId = fileId;
     }
 

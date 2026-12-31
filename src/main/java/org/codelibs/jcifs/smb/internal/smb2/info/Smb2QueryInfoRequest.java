@@ -62,7 +62,9 @@ public class Smb2QueryInfoRequest extends ServerMessageBlock2Request<Smb2QueryIn
      */
     public Smb2QueryInfoRequest(final Configuration config, final byte[] fileId) {
         super(config, SMB2_QUERY_INFO);
-        this.outputBufferLength = Math.min(config.getMaximumBufferSize(), config.getListSize()) - Smb2QueryInfoResponse.OVERHEAD & ~0x7;
+        // no more than the single credit this request is charged covers
+        this.outputBufferLength = Math.min(Math.min(config.getMaximumBufferSize(), config.getListSize()), CREDIT_PAYLOAD_UNIT)
+                - Smb2QueryInfoResponse.OVERHEAD & ~0x7;
         this.fileId = fileId;
     }
 

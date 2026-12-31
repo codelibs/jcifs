@@ -285,4 +285,16 @@ class Trans2FindFirst2Test {
         }
         return sb.toString();
     }
+
+    @Test
+    @DisplayName("list limits above 16 bits are sent as the largest value the field holds")
+    void listLimitsFitIn16Bits() {
+        trans2FindFirst2 = new Trans2FindFirst2(mockConfig, "\\", "*", 0x16, 65536, 65536);
+        final byte[] buffer = new byte[64];
+        trans2FindFirst2.writeParametersWireFormat(buffer, 0);
+
+        // SearchCount follows SearchAttributes
+        assertEquals(0xFFFF, SMBUtil.readInt2(buffer, 2));
+        assertTrue(trans2FindFirst2.toString().contains(",maxDataCount=65535,"), trans2FindFirst2.toString());
+    }
 }
