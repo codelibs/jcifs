@@ -132,7 +132,9 @@ class DirFileEntryEnumIterator1 extends DirFileEntryEnumIteratorBase {
         try {
             @SuppressWarnings("resource")
             final SmbTreeHandleImpl th = getTreeHandle();
-            if (this.response != null) {
+            // there is no search to close unless the first request came back, and asking all the same would have a
+            // caller that was just interrupted wait for the server again
+            if (this.nextRequest != null) {
                 th.send(new SmbComFindClose2(th.getConfig(), this.response.getSid()), new SmbComBlankResponse(th.getConfig()));
             }
         } catch (final SmbException se) {

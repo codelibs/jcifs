@@ -2385,8 +2385,14 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 /*
                  * Receive multiple fragments
                  */
+                boolean failed = false;
                 synchronized (resp) {
                     while (!resp.isReceived() || resp.hasMoreElements()) {
+                        // the receiver has given up on this response, so nothing is left to wait for
+                        if (resp.isError() || resp.getException() != null) {
+                            failed = true;
+                            break;
+                        }
                         if (!params.contains(RequestParam.NO_TIMEOUT)) {
                             resp.wait(timeout);
                             timeout = resp.getExpiration() - System.currentTimeMillis();
@@ -2405,6 +2411,19 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                     }
                 }
 
+                if (failed) {
+                    // The receiver says so before it has closed the connection, and a retry must not go out on that
+                    // one. Not while holding the response's monitor, which the receiver takes under the transport's.
+                    final TransportException failure =
+                            new TransportException(this + " error reading response to " + req, resp.getException());
+                    try {
+                        disconnect(true);
+                    } catch (final IOException ioe) {
+                        failure.addSuppressed(ioe);
+                    }
+                    throw failure;
+                }
+
                 if (!resp.isReceived()) {
                     throw new TransportException("Failed to read response");
                 }
@@ -2415,7 +2434,11 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
                 return response;
             } finally {
                 this.response_map.remove(k);
-                getContext().getBufferCache().releaseBuffer(resp.releaseBuffer());
+                // The receiver looks a response up before it has read all of it, so one that was given up on may still
+                // be written to. Its buffer only goes back to the cache once every fragment has arrived.
+                if (resp.isReceived() && !resp.hasMoreElements()) {
+                    getContext().getBufferCache().releaseBuffer(resp.releaseBuffer());
+                }
             }
         } catch (final InterruptedException ie) {
             throw new TransportException(ie);

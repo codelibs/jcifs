@@ -75,6 +75,9 @@ public final class TcpRelay implements AutoCloseable {
 
     private boolean holdingReplies;
 
+    /** How much of the next data the server sends gets through before replies are held, or 0 for no such split. */
+    private final AtomicInteger leadBytes = new AtomicInteger();
+
     /** Set while the next piece of server data is to be altered on its way through. */
     private final AtomicBoolean corruptNextReply = new AtomicBoolean();
 
@@ -174,6 +177,16 @@ public final class TcpRelay implements AutoCloseable {
     }
 
     /**
+     * Passes on the first bytes of the next data the server sends and then holds replies, so that the client is left
+     * part way through reading one until {@link #releaseReplies()}.
+     *
+     * @param bytes how many bytes to let through, counting the 4 byte session header
+     */
+    public void holdRepliesAfter(final int bytes) {
+        this.leadBytes.set(bytes);
+    }
+
+    /**
      * Flips one bit in the last byte of the next data the server sends, leaving its length as it was. To the client
      * that is a reply that is well formed but is not the one the server signed. An interim reply on its own is
      * passed over: it carries no signature, so altering it changes nothing a client could check.
@@ -240,13 +253,23 @@ public final class TcpRelay implements AutoCloseable {
                 }
                 int read;
                 while ((read = in.read(buffer)) != -1) {
+                    int sent = 0;
                     if (carriesReplies) {
                         awaitReplyRelease();
                         if (!isLoneInterimReply(buffer, read) && this.corruptNextReply.compareAndSet(true, false)) {
                             buffer[read - 1] ^= 1;
                         }
+                        final int lead = this.leadBytes.getAndSet(0);
+                        if (lead > 0 && lead < read) {
+                            // held before the client can see anything, so that a release cannot come first
+                            holdReplies();
+                            out.write(buffer, 0, lead);
+                            out.flush();
+                            sent = lead;
+                            awaitReplyRelease();
+                        }
                     }
-                    out.write(buffer, 0, read);
+                    out.write(buffer, sent, read - sent);
                     out.flush();
                 }
             } catch (final IOException e) {

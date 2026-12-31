@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isA;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -266,9 +267,22 @@ class DirFileEntryEnumIterator1Test {
         DirFileEntryEnumIterator1 it = new DirFileEntryEnumIterator1(tree, parent, "*", null, 0);
         assertFalse(it.hasNext(), "Iterator should be empty when server reports no such file");
 
-        // FindClose2 is sent during cleanup
-        verify(tree, times(1)).send(isA(SmbComFindClose2.class), any());
+        // a search that failed was never opened, so there is nothing to close
+        verify(tree, never()).send(isA(SmbComFindClose2.class), any());
         verify(tree, atLeastOnce()).release();
+    }
+
+    @Test
+    @DisplayName("open(): no FindClose2 when the first request was never answered")
+    void abandonedOpenSendsNothingMore() throws Exception {
+        when(tree.send(any(Trans2FindFirst2.class), any(Trans2FindFirst2Response.class)))
+                .thenThrow(new SmbException("interrupted", (Throwable) null));
+
+        assertThrows(SmbException.class, () -> new DirFileEntryEnumIterator1(tree, parent, "*", (ResourceNameFilter) null, 0));
+
+        // a caller that just gave up on the server must not be left waiting for it again
+        verify(tree, never()).send(isA(SmbComFindClose2.class), any());
+        verify(tree, times(1)).release();
     }
 
     @ParameterizedTest

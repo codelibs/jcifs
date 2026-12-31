@@ -1,5 +1,24 @@
 package org.codelibs.jcifs.smb.impl;
 
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.codelibs.jcifs.smb.util.transport.TransportException;
+import org.codelibs.jcifs.smb.internal.smb1.trans2.Trans2FindFirst2Response;
+import org.codelibs.jcifs.smb.internal.smb1.trans2.Trans2FindFirst2;
+import org.codelibs.jcifs.smb.internal.CommonServerMessageBlock;
+import org.codelibs.jcifs.smb.context.BaseContext;
+import org.codelibs.jcifs.smb.config.PropertyConfiguration;
+import java.util.Set;
+import java.util.Properties;
+import java.util.EnumSet;
+import java.lang.reflect.Method;
+import java.lang.reflect.InvocationTargetException;
+import java.io.IOException;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.ArgumentMatchers.any;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -113,6 +132,37 @@ class SmbTransportImplTest {
             }
         }
         throw new NoSuchFieldException(name);
+    }
+
+    @ParameterizedTest(name = "end of stream={0}")
+    @ValueSource(booleans = { true, false })
+    @DisplayName("a transaction the receiver gave up on closes the connection before it fails")
+    void failedTransactionClosesTheConnectionFirst(final boolean endOfStream) throws Exception {
+        final CIFSContext context = new BaseContext(new PropertyConfiguration(new Properties()));
+        final SmbTransportImpl spied = spy(new SmbTransportImpl(context, address, 445, null, 0, false));
+        final Trans2FindFirst2 request = new Trans2FindFirst2(context.getConfig(), "\\", "*", 0x16, 200, 4096);
+        // normally taken from the negotiation; without it the request would be split into fragments
+        request.setMaxBufferSize(context.getConfig().getMaximumBufferSize());
+        final Trans2FindFirst2Response response = new Trans2FindFirst2Response(context.getConfig());
+        // the receiver marks the response while the transport still looks connected
+        doAnswer(invocation -> {
+            if (endOfStream) {
+                response.error();
+            } else {
+                response.exception(new IOException("bad reply"));
+            }
+            return null;
+        }).when(spied).doSend0(any());
+        doReturn(true).when(spied).disconnect(true);
+
+        final Method send = SmbTransportImpl.class.getDeclaredMethod("sendComTransaction", CommonServerMessageBlockRequest.class,
+                CommonServerMessageBlock.class, Set.class);
+        send.setAccessible(true);
+        final InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+                () -> send.invoke(spied, request, response, EnumSet.noneOf(RequestParam.class)));
+
+        assertInstanceOf(TransportException.class, thrown.getCause());
+        verify(spied).disconnect(true);
     }
 
     @Test
