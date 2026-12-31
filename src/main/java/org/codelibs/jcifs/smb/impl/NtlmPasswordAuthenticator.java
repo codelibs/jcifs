@@ -24,7 +24,6 @@ import java.security.MessageDigest;
 import java.security.Principal;
 import java.util.Arrays;
 import java.util.HashSet;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
@@ -38,6 +37,7 @@ import org.codelibs.jcifs.smb.RuntimeCIFSException;
 import org.codelibs.jcifs.smb.spnego.NegTokenInit;
 import org.codelibs.jcifs.smb.util.Crypto;
 import org.codelibs.jcifs.smb.util.Strings;
+import org.codelibs.jcifs.smb.util.SmbUpcase;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -356,9 +356,9 @@ public class NtlmPasswordAuthenticator implements Principal, CredentialsInternal
             if (!(this instanceof NtlmPasswordAuthentication) && hasExternalHashes(ntlm)) {
                 return false;
             }
-            String domA = ntlm.getUserDomain() != null ? ntlm.getUserDomain().toUpperCase(Locale.ROOT) : null;
-            String domB = this.getUserDomain() != null ? this.getUserDomain().toUpperCase(Locale.ROOT) : null;
-            return ntlm.type == this.type && Objects.equals(domA, domB) && ntlm.getUsername().equalsIgnoreCase(this.getUsername())
+            String domA = ntlm.getUserDomain() != null ? SmbUpcase.toUpperCase(ntlm.getUserDomain()) : null;
+            String domB = this.getUserDomain() != null ? SmbUpcase.toUpperCase(this.getUserDomain()) : null;
+            return ntlm.type == this.type && Objects.equals(domA, domB) && SmbUpcase.equalNames(ntlm.getUsername(), this.getUsername())
                     && Objects.equals(getPassword(), ntlm.getPassword());
         }
         return false;
@@ -374,7 +374,7 @@ public class NtlmPasswordAuthenticator implements Principal, CredentialsInternal
      */
     @Override
     public int hashCode() {
-        return getName().toUpperCase(Locale.ROOT).hashCode();
+        return SmbUpcase.toUpperCase(getName()).hashCode();
     }
 
     /**
@@ -445,6 +445,11 @@ public class NtlmPasswordAuthenticator implements Principal, CredentialsInternal
         return NtlmContext.NTLMSSP_OID.equals(mechanism);
     }
 
+    private String hashedUsername(final CIFSContext tc) {
+        final boolean keepFinalSigma = Boolean.FALSE.equals(tc.getConfig().getUppercaseFinalSigma());
+        return keepFinalSigma ? this.username : SmbUpcase.replaceFinalSigma(this.username);
+    }
+
     /**
      * Computes the 24 byte ANSI password hash given the 8 byte server challenge.
      *
@@ -467,7 +472,7 @@ public class NtlmPasswordAuthenticator implements Principal, CredentialsInternal
                 this.clientChallenge = new byte[8];
                 tc.getConfig().getRandom().nextBytes(this.clientChallenge);
             }
-            return NtlmUtil.getLMv2Response(this.domain, this.username, this.password, chlng, this.clientChallenge);
+            return NtlmUtil.getLMv2Response(this.domain, hashedUsername(tc), this.password, chlng, this.clientChallenge);
         default:
             return NtlmUtil.getPreNTLMResponse(tc, this.password, chlng);
         }
@@ -576,8 +581,8 @@ public class NtlmPasswordAuthenticator implements Principal, CredentialsInternal
                 }
 
                 MessageDigest hmac = Crypto.getHMACT64(ntHash);
-                hmac.update(Strings.getUNIBytes(this.username.toUpperCase(Locale.ROOT)));
-                hmac.update(Strings.getUNIBytes(this.domain.toUpperCase(Locale.ROOT)));
+                hmac.update(Strings.getUNIBytes(SmbUpcase.toUpperCase(hashedUsername(tc))));
+                hmac.update(Strings.getUNIBytes(SmbUpcase.toUpperCase(this.domain)));
                 byte[] ntlmv2Hash = hmac.digest();
                 hmac = Crypto.getHMACT64(ntlmv2Hash);
                 hmac.update(chlng);

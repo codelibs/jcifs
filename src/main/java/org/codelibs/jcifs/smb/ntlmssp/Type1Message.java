@@ -20,9 +20,9 @@
 package org.codelibs.jcifs.smb.ntlmssp;
 
 import java.io.IOException;
-import java.util.Locale;
 
 import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.util.SmbUpcase;
 
 /**
  * Represents an NTLMSSP Type-1 message.
@@ -134,7 +134,7 @@ public class Type1Message extends NtlmMessage {
             final String suppliedDomainString = getSuppliedDomain();
             if ((flags & NTLMSSP_NEGOTIATE_VERSION) == 0 && suppliedDomainString != null && suppliedDomainString.length() != 0) {
                 flags |= NTLMSSP_NEGOTIATE_OEM_DOMAIN_SUPPLIED;
-                domain = suppliedDomainString.toUpperCase(Locale.ROOT).getBytes(getOEMEncoding());
+                domain = SmbUpcase.toUpperCase(suppliedDomainString).getBytes(getOEMEncoding());
                 size += domain.length;
             } else {
                 flags &= NTLMSSP_NEGOTIATE_OEM_DOMAIN_SUPPLIED ^ 0xffffffff;
@@ -144,7 +144,7 @@ public class Type1Message extends NtlmMessage {
             final String suppliedWorkstationString = getSuppliedWorkstation();
             if ((flags & NTLMSSP_NEGOTIATE_VERSION) == 0 && suppliedWorkstationString != null && suppliedWorkstationString.length() != 0) {
                 flags |= NTLMSSP_NEGOTIATE_OEM_WORKSTATION_SUPPLIED;
-                workstation = suppliedWorkstationString.toUpperCase(Locale.ROOT).getBytes(getOEMEncoding());
+                workstation = SmbUpcase.toUpperCase(suppliedWorkstationString).getBytes(getOEMEncoding());
                 size += workstation.length;
             } else {
                 flags &= NTLMSSP_NEGOTIATE_OEM_WORKSTATION_SUPPLIED ^ 0xffffffff;

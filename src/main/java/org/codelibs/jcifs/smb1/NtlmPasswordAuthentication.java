@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.Locale;
 import java.util.Random;
 
+import org.codelibs.jcifs.smb.util.SmbUpcase;
 import org.codelibs.jcifs.smb1.util.DES;
 import org.codelibs.jcifs.smb1.util.Encdec;
 import org.codelibs.jcifs.smb1.util.HMACT64;
@@ -171,8 +172,8 @@ public final class NtlmPasswordAuthentication implements Principal, Serializable
             final MD4 md4 = new MD4();
             md4.update(password.getBytes(SmbConstants.UNI_ENCODING));
             HMACT64 hmac = new HMACT64(md4.digest());
-            hmac.update(user.toUpperCase(Locale.ROOT).getBytes(SmbConstants.UNI_ENCODING));
-            hmac.update(domain.toUpperCase(Locale.ROOT).getBytes(SmbConstants.UNI_ENCODING));
+            hmac.update(SmbUpcase.toUpperCase(SmbUpcase.replaceFinalSigma(user)).getBytes(SmbConstants.UNI_ENCODING));
+            hmac.update(SmbUpcase.toUpperCase(domain).getBytes(SmbConstants.UNI_ENCODING));
             hmac = new HMACT64(hmac.digest());
             hmac.update(challenge);
             hmac.update(clientChallenge);
@@ -251,7 +252,7 @@ public final class NtlmPasswordAuthentication implements Principal, Serializable
             final MD4 md4 = new MD4();
             md4.update(password.getBytes(SmbConstants.UNI_ENCODING));
             final HMACT64 hmac = new HMACT64(md4.digest());
-            hmac.update(username.toUpperCase(Locale.ROOT).getBytes(SmbConstants.UNI_ENCODING));
+            hmac.update(SmbUpcase.toUpperCase(SmbUpcase.replaceFinalSigma(username)).getBytes(SmbConstants.UNI_ENCODING));
             hmac.update(domain.getBytes(SmbConstants.UNI_ENCODING));
             return hmac.digest();
         } catch (final UnsupportedEncodingException uee) {
@@ -639,8 +640,8 @@ public final class NtlmPasswordAuthentication implements Principal, Serializable
                 }
 
                 HMACT64 hmac = new HMACT64(md4.digest());
-                hmac.update(username.toUpperCase(Locale.ROOT).getBytes(SmbConstants.UNI_ENCODING));
-                hmac.update(domain.toUpperCase(Locale.ROOT).getBytes(SmbConstants.UNI_ENCODING));
+                hmac.update(SmbUpcase.toUpperCase(SmbUpcase.replaceFinalSigma(username)).getBytes(SmbConstants.UNI_ENCODING));
+                hmac.update(SmbUpcase.toUpperCase(domain).getBytes(SmbConstants.UNI_ENCODING));
                 final byte[] ntlmv2Hash = hmac.digest();
                 hmac = new HMACT64(ntlmv2Hash);
                 hmac.update(challenge);
@@ -667,8 +668,7 @@ public final class NtlmPasswordAuthentication implements Principal, Serializable
     @Override
     public boolean equals(final Object obj) {
         if (obj instanceof final NtlmPasswordAuthentication ntlm) {
-            if (ntlm.domain.toUpperCase(Locale.ROOT).equals(domain.toUpperCase(Locale.ROOT))
-                    && ntlm.username.toUpperCase(Locale.ROOT).equals(username.toUpperCase(Locale.ROOT))) {
+            if (SmbUpcase.equalNames(ntlm.domain, domain) && SmbUpcase.equalNames(ntlm.username, username)) {
                 if (hashesExternal && ntlm.hashesExternal) {
                     return Arrays.equals(ansiHash, ntlm.ansiHash) && Arrays.equals(unicodeHash, ntlm.unicodeHash);
                     /* This still isn't quite right. If one npa object does not have external
@@ -689,7 +689,7 @@ public final class NtlmPasswordAuthentication implements Principal, Serializable
      */
     @Override
     public int hashCode() {
-        return getName().toUpperCase(Locale.ROOT).hashCode();
+        return SmbUpcase.toUpperCase(getName()).hashCode();
     }
 
     /**

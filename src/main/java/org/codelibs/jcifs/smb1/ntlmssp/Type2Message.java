@@ -21,8 +21,8 @@ package org.codelibs.jcifs.smb1.ntlmssp;
 
 import java.io.IOException;
 import java.net.UnknownHostException;
-import java.util.Locale;
 
+import org.codelibs.jcifs.smb.util.SmbUpcase;
 import org.codelibs.jcifs.smb1.Config;
 import org.codelibs.jcifs.smb1.netbios.NbtAddress;
 
@@ -233,7 +233,7 @@ public class Type2Message extends NtlmMessage {
             if ((flags & NTLMSSP_REQUEST_TARGET) != 0) {
                 if (targetName != null && targetName.length() != 0) {
                     target = (flags & NTLMSSP_NEGOTIATE_UNICODE) != 0 ? targetName.getBytes(UNI_ENCODING)
-                            : targetName.toUpperCase(Locale.ROOT).getBytes(getOEMEncoding());
+                            : SmbUpcase.toUpperCase(targetName).getBytes(getOEMEncoding());
                 } else {
                     flags &= 0xffffffff ^ NTLMSSP_REQUEST_TARGET;
                 }

@@ -24,7 +24,6 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -63,6 +62,7 @@ import org.codelibs.jcifs.smb.internal.smb2.nego.Smb2NegotiateRequest;
 import org.codelibs.jcifs.smb.internal.smb2.nego.Smb2NegotiateResponse;
 import org.codelibs.jcifs.smb.internal.smb2.tree.Smb2TreeConnectRequest;
 import org.codelibs.jcifs.smb.internal.smb2.tree.Smb2TreeDisconnectRequest;
+import org.codelibs.jcifs.smb.util.SmbUpcase;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -106,7 +106,7 @@ class SmbTreeImpl implements SmbTreeInternal {
 
     SmbTreeImpl(final SmbSessionImpl session, final String share, final String service) {
         this.session = session.acquire();
-        this.share = session.getConfig().isPreserveShareCase() ? share : share.toUpperCase(Locale.ROOT);
+        this.share = session.getConfig().isPreserveShareCase() ? share : SmbUpcase.toUpperCase(share);
         if (service != null && !service.startsWith("??")) {
             this.service = service;
         }
@@ -123,7 +123,7 @@ class SmbTreeImpl implements SmbTreeInternal {
     }
 
     boolean matches(final String shr, final String servc) {
-        return this.share.equalsIgnoreCase(shr) && (servc == null || servc.startsWith("??") || this.service.equalsIgnoreCase(servc));
+        return SmbUpcase.equalNames(this.share, shr) && (servc == null || servc.startsWith("??") || this.service.equalsIgnoreCase(servc));
     }
 
     @Override

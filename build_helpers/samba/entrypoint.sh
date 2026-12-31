@@ -26,6 +26,17 @@ for user in testuser1 testuser2; do
     smbpasswd -e "${user}"
 done
 
+# Accounts whose names String.toUpperCase changes in a way the server does not.
+# adduser refuses non-ASCII names, so they are written to the account files.
+uid=2000
+for user in ußıµ uς; do
+    echo "${user}:x:${uid}:${uid}::/nonexistent:/sbin/nologin" >> /etc/passwd
+    echo "${user}:x:${uid}:" >> /etc/group
+    printf '%s\n%s\n' "${PASSWORD}" "${PASSWORD}" | smbpasswd -a -s "${user}"
+    smbpasswd -e "${user}"
+    uid=$((uid + 1))
+done
+
 # A local group holding both accounts, for the tests that expand a group named
 # in a DACL into its members. The Unix group alone is not enough: Samba answers
 # SAMR alias queries only for a group it has mapped, and it keeps alias
