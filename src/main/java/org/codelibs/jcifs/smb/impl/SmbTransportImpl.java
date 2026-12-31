@@ -690,6 +690,9 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
             negotiatePeek();
 
             r = smb2neg.initResponse(getContext());
+            // MS-SMB2 3.2.5.2: the preauth hash covers the whole reply as received, which a server may make longer than
+            // the structures in it
+            r.setReadSize(Encdec.dec_uint16be(this.sbuf, 2) & 0xFFFF);
             final int respLen = r.decode(this.sbuf, 4);
             r.received();
 

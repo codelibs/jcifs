@@ -606,6 +606,7 @@ final class SmbSessionImpl implements SmbSessionInternal {
                 }
 
                 token = response.getBlob();
+                acceptSuccessWithoutToken(ctx, response.getStatus(), token);
             }
 
             if (ctx.isEstablished()) {
@@ -658,6 +659,13 @@ final class SmbSessionImpl implements SmbSessionInternal {
                 }
                 return (T) (response != null ? response.getNextResponse() : null);
             }
+        }
+    }
+
+    /** A server may report success without returning a security token. */
+    private static void acceptSuccessWithoutToken(final SSPContext ctx, final int status, final byte[] token) {
+        if (status == NtStatus.NT_STATUS_SUCCESS && (token == null || token.length == 0) && ctx instanceof final SpnegoContext spnego) {
+            spnego.acceptWithoutToken();
         }
     }
 
@@ -816,6 +824,7 @@ final class SmbSessionImpl implements SmbSessionInternal {
                     }
 
                     token = response.getBlob();
+                    acceptSuccessWithoutToken(ctx, response.getStatus(), token);
                 }
 
                 if (ex != null) {
@@ -1096,6 +1105,7 @@ final class SmbSessionImpl implements SmbSessionInternal {
                     }
 
                     token = response.getBlob();
+                    acceptSuccessWithoutToken(ctx, response.getErrorCode(), token);
                 }
 
                 if (ctx.isEstablished()) {

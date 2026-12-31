@@ -147,6 +147,21 @@ class Smb2SessionSetupResponseTest extends BaseTest {
     }
 
     @Test
+    @DisplayName("A security token that starts inside the fixed fields is refused")
+    void testDecodeSecurityBufferInsideFixedFields() throws Exception {
+        Smb2SessionSetupResponse resp = newResponse();
+        byte[] buf = new byte[256];
+        int headerStart = 4;
+        int bodyStart = headerStart + Smb2Constants.SMB2_HEADER_LENGTH;
+        buildHeader(buf, headerStart, NtStatus.NT_STATUS_SUCCESS, 0x0001, 1L);
+        buildSessionSetupBody(buf, headerStart, bodyStart, 0, 0, null);
+        SMBUtil.writeInt2(Smb2Constants.SMB2_HEADER_LENGTH + 7, buf, bodyStart + 4);
+        SMBUtil.writeInt2(4, buf, bodyStart + 6);
+
+        assertThrows(SMBProtocolDecodingException.class, () -> resp.decode(buf, headerStart));
+    }
+
+    @Test
     @DisplayName("Decode with ACCESS_DENIED should treat as error response")
     void testDecodeErrorResponsePath() throws Exception {
         Smb2SessionSetupResponse resp = newResponse();
