@@ -292,57 +292,43 @@ public class SmbRandomAccessFile implements DataOutput, DataInput {
 
     @Override
     public final short readShort() throws SmbException {
-        if (read(tmp, 0, 2) < 0) {
-            throw new SmbException("EOF");
-        }
+        readFully(tmp, 0, 2);
         return Encdec.dec_uint16be(tmp, 0);
     }
 
     @Override
     public final int readUnsignedShort() throws SmbException {
-        if (read(tmp, 0, 2) < 0) {
-            throw new SmbException("EOF");
-        }
+        readFully(tmp, 0, 2);
         return Encdec.dec_uint16be(tmp, 0) & 0xFFFF;
     }
 
     @Override
     public final char readChar() throws SmbException {
-        if (read(tmp, 0, 2) < 0) {
-            throw new SmbException("EOF");
-        }
+        readFully(tmp, 0, 2);
         return (char) Encdec.dec_uint16be(tmp, 0);
     }
 
     @Override
     public final int readInt() throws SmbException {
-        if (read(tmp, 0, 4) < 0) {
-            throw new SmbException("EOF");
-        }
+        readFully(tmp, 0, 4);
         return Encdec.dec_uint32be(tmp, 0);
     }
 
     @Override
     public final long readLong() throws SmbException {
-        if (read(tmp, 0, 8) < 0) {
-            throw new SmbException("EOF");
-        }
+        readFully(tmp, 0, 8);
         return Encdec.dec_uint64be(tmp, 0);
     }
 
     @Override
     public final float readFloat() throws SmbException {
-        if (read(tmp, 0, 4) < 0) {
-            throw new SmbException("EOF");
-        }
+        readFully(tmp, 0, 4);
         return Encdec.dec_floatbe(tmp, 0);
     }
 
     @Override
     public final double readDouble() throws SmbException {
-        if (read(tmp, 0, 8) < 0) {
-            throw new SmbException("EOF");
-        }
+        readFully(tmp, 0, 8);
         return Encdec.dec_doublebe(tmp, 0);
     }
 
@@ -382,7 +368,7 @@ public class SmbRandomAccessFile implements DataOutput, DataInput {
     public final String readUTF() throws SmbException {
         final int size = readUnsignedShort();
         final byte[] b = new byte[size];
-        read(b, 0, size);
+        readFully(b, 0, size);
         try {
             return Encdec.dec_utf8(b, 0, size);
         } catch (final IOException ioe) {

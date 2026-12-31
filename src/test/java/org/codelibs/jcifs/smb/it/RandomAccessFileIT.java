@@ -17,12 +17,14 @@ package org.codelibs.jcifs.smb.it;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.DialectVersion;
+import org.codelibs.jcifs.smb.impl.SmbEndOfFileException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.impl.SmbRandomAccessFile;
 import org.codelibs.jcifs.smb.it.env.DialectMatrix;
@@ -176,6 +178,26 @@ class RandomAccessFileIT extends AbstractSmbIT {
             assertEquals(0x01020304, raf.readInt(), "the int should read back as written");
             assertEquals(0x0506070809000102L, raf.readLong(), "the long should read back as written");
             assertEquals("jcifs", raf.readUTF(), "the string should read back as written");
+        }
+    }
+
+    @Test
+    @DisplayName("a typed read fails when the file ends inside the value")
+    void typedReadFailsWhenTheFileEndsInsideTheValue() throws Exception {
+        final CIFSContext context = server().context();
+        this.workDir = createWorkDir(context, server().share());
+
+        try (SmbRandomAccessFile raf = writeFile(this.workDir, "two-bytes.bin", "ab").openRandomAccess("r")) {
+            assertEquals((short) 0x6162, raf.readShort(), "a value the file does hold");
+            raf.seek(0);
+            assertThrows(SmbEndOfFileException.class, raf::readInt);
+            raf.seek(0);
+            assertThrows(SmbEndOfFileException.class, raf::readLong);
+        }
+
+        // the length prefix promises ten bytes and three follow
+        try (SmbRandomAccessFile raf = writeFile(this.workDir, "cut-utf.bin", "\0\nabc").openRandomAccess("r")) {
+            assertThrows(SmbEndOfFileException.class, raf::readUTF);
         }
     }
 }

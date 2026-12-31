@@ -274,6 +274,61 @@ class SmbRandomAccessFileTest {
         assertEquals(5, smbRandomAccessFile.getFilePointer());
     }
 
+    // Answers each request from the offset it names, at most chunk bytes a time, as a server answering short does
+    private void serve(byte[] content, int chunk) throws SmbException {
+        doAnswer(invocation -> {
+            byte[] parameters = new byte[32];
+            invocation.<SmbComReadAndX> getArgument(0).writeParameterWordsWireFormat(parameters, 0);
+            int offset = ServerMessageBlock.readInt4(parameters, 2);
+            int count = ServerMessageBlock.readInt2(parameters, 6);
+            SmbComReadAndXResponse response = invocation.getArgument(1);
+            response.dataLength = Math.max(0, Math.min(Math.min(chunk, count), content.length - offset));
+            System.arraycopy(content, Math.min(offset, content.length), response.b, response.off, response.dataLength);
+            return null;
+        }).when(smbFile).send(any(SmbComReadAndX.class), any(SmbComReadAndXResponse.class));
+    }
+
+    private <T> T fromStart(Reader<T> reader) throws SmbException {
+        smbRandomAccessFile.seek(0);
+        return reader.read();
+    }
+
+    private interface Reader<T> {
+        T read() throws SmbException;
+    }
+
+    @Test
+    void testTypedReadersCollectShortReads() throws SmbException {
+        serve(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }, 1);
+
+        assertEquals((short) 0x0102, fromStart(smbRandomAccessFile::readShort));
+        assertEquals(0x0102, fromStart(smbRandomAccessFile::readUnsignedShort));
+        assertEquals((char) 0x0102, fromStart(smbRandomAccessFile::readChar));
+        assertEquals(0x01020304, fromStart(smbRandomAccessFile::readInt));
+        assertEquals(0x0102030405060708L, fromStart(smbRandomAccessFile::readLong));
+        assertEquals(Float.intBitsToFloat(0x01020304), fromStart(smbRandomAccessFile::readFloat));
+        assertEquals(Double.longBitsToDouble(0x0102030405060708L), fromStart(smbRandomAccessFile::readDouble));
+
+        serve(new byte[] { 0, 3, 'a', 'b', 'c' }, 1);
+        assertEquals("abc", fromStart(smbRandomAccessFile::readUTF));
+    }
+
+    @Test
+    void testTypedReadersThrowWhenTheFileEndsInsideTheValue() throws SmbException {
+        serve(new byte[] { 1 }, 8);
+
+        assertThrows(SmbException.class, () -> fromStart(smbRandomAccessFile::readShort));
+        assertThrows(SmbException.class, () -> fromStart(smbRandomAccessFile::readUnsignedShort));
+        assertThrows(SmbException.class, () -> fromStart(smbRandomAccessFile::readChar));
+        assertThrows(SmbException.class, () -> fromStart(smbRandomAccessFile::readInt));
+        assertThrows(SmbException.class, () -> fromStart(smbRandomAccessFile::readLong));
+        assertThrows(SmbException.class, () -> fromStart(smbRandomAccessFile::readFloat));
+        assertThrows(SmbException.class, () -> fromStart(smbRandomAccessFile::readDouble));
+
+        serve(new byte[] { 0, 10, 'a', 'b', 'c' }, 8);
+        assertThrows(SmbException.class, () -> fromStart(smbRandomAccessFile::readUTF));
+    }
+
     @Test
     void testReadFullyContinuesWhereAShortReadStopped() throws SmbException {
         byte[] content = new byte[32];
@@ -281,17 +336,7 @@ class SmbRandomAccessFileTest {
             content[i] = (byte) i;
         }
 
-        // Serve at most three bytes per request, from the offset the request names
-        doAnswer(invocation -> {
-            byte[] parameters = new byte[32];
-            invocation.<SmbComReadAndX> getArgument(0).writeParameterWordsWireFormat(parameters, 0);
-            int offset = ServerMessageBlock.readInt4(parameters, 2);
-            int count = ServerMessageBlock.readInt2(parameters, 6);
-            SmbComReadAndXResponse response = invocation.getArgument(1);
-            response.dataLength = Math.min(Math.min(3, count), content.length - offset);
-            System.arraycopy(content, offset, response.b, response.off, response.dataLength);
-            return null;
-        }).when(smbFile).send(any(SmbComReadAndX.class), any(SmbComReadAndXResponse.class));
+        serve(content, 3);
 
         byte[] buffer = new byte[10];
         smbRandomAccessFile.readFully(buffer);
