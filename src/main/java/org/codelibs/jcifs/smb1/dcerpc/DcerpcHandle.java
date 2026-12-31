@@ -219,7 +219,9 @@ public abstract class DcerpcHandle implements DcerpcConstants {
             off = 0;
 
             while (off < tot) {
-                n = tot - off;
+                // MS-RPCE 2.2.2.6 counts stub bytes in this fragment and all following fragments.
+                msg.alloc_hint = tot - off;
+                n = msg.alloc_hint;
 
                 if (24 + n > max_xmit) {
                     msg.flags &= ~DCERPC_LAST_FRAG;
@@ -227,7 +229,6 @@ public abstract class DcerpcHandle implements DcerpcConstants {
                 } else {
                     msg.flags |= DCERPC_LAST_FRAG;
                     isDirect = false;
-                    msg.alloc_hint = n;
                 }
 
                 msg.length = 24 + n;
