@@ -1,0 +1,211 @@
+/*
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
+ */
+package org.codelibs.jcifs.smb.it;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.Properties;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+
+import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.CIFSException;
+import org.codelibs.jcifs.smb.impl.SmbFile;
+import org.codelibs.jcifs.smb.impl.SmbRandomAccessFile;
+import org.codelibs.jcifs.smb.it.env.RequiresBackend;
+import org.codelibs.jcifs.smb.it.env.SmbBackend;
+import org.codelibs.jcifs.smb.it.env.SmbServerResolver;
+import org.codelibs.jcifs.smb.it.env.TcpRelay;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.testcontainers.DockerClientFactory;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.images.builder.ImageFromDockerfile;
+import org.testcontainers.images.builder.Transferable;
+
+/**
+ * SMB1 transactions, here a directory listing, that end some other way than with their reply: the caller stops waiting
+ * while the reply is still arriving, or the connection goes away underneath it.
+ *
+ * <p>
+ * The rest of the suite does not speak SMB1, so this class starts its own server from the same image.
+ * </p>
+ */
+@RequiresBackend(SmbBackend.SAMBA)
+class Smb1TransactionFailureIT extends AbstractSmbIT {
+
+    /** Past the session header and the SMB1 header, so the client already knows whose reply it is reading. */
+    private static final int LEAD_BYTES = 40;
+
+    private static GenericContainer<?> samba;
+
+    @BeforeAll
+    static void startServer() throws IOException {
+        if (!DockerClientFactory.instance().isDockerAvailable()) {
+            assertFalse(SmbServerResolver.required(), "no Docker daemon is available to start the SMB1 server");
+            Assumptions.abort("no Docker daemon is available to start the SMB1 server");
+        }
+        final Path context = Path.of("build_helpers", "samba");
+        final String base = Files.readString(context.resolve("smb.conf"));
+        final String conf = replace(replace(base, "server min protocol = SMB2_02", "server min protocol = NT1"),
+                "server max protocol = SMB3_11", "server max protocol = NT1");
+        samba = new GenericContainer<>(new ImageFromDockerfile("jcifs-it-samba:test", false).withFileFromPath(".", context))
+                .withExposedPorts(445)
+                .withCopyToContainer(Transferable.of(conf), "/etc/samba/smb.conf")
+                .waitingFor(Wait.forListeningPort().withStartupTimeout(Duration.ofMinutes(3)));
+        samba.start();
+    }
+
+    private static String replace(final String text, final String from, final String to) {
+        assertTrue(text.contains(from), "smb.conf no longer contains: " + from);
+        return text.replace(from, to);
+    }
+
+    @AfterAll
+    static void stopServer() {
+        if (samba != null) {
+            samba.stop();
+        }
+    }
+
+    @Test
+    @DisplayName("a listing interrupted while its reply arrives does not drop the connection")
+    void interruptedListingKeepsTheConnection() throws Exception {
+        final CIFSContext context = smb1Context();
+        try (TcpRelay relay = TcpRelay.to(samba.getHost(), samba.getMappedPort(445))) {
+            final String url = "smb://" + relay.host() + ":" + relay.port() + "/" + server().share() + "/";
+            final SmbFile share = new SmbFile(url, context);
+            writeFile(share, "smb1-listed.txt", "listed");
+            try (SmbRandomAccessFile other = new SmbRandomAccessFile(new SmbFile(url + "smb1-listed.txt", context), "r")) {
+                assertTrue(share.list().length > 0, "the share should not be empty");
+                final int connections = relay.acceptedConnections();
+
+                relay.holdRepliesAfter(LEAD_BYTES);
+                final AtomicReference<Throwable> failure = new AtomicReference<>();
+                final Thread worker = new Thread(() -> {
+                    try {
+                        new SmbFile(url, context).list();
+                    } catch (final Throwable t) {
+                        failure.set(t);
+                    }
+                }, "interrupted-listing");
+                worker.setDaemon(true);
+                worker.start();
+                awaitReceiverInsideReply();
+                worker.interrupt();
+                worker.join(TimeUnit.SECONDS.toMillis(5));
+                assertFalse(worker.isAlive(), () -> "still waiting after the interrupt, at " + Arrays.toString(worker.getStackTrace()));
+                assertNotNull(failure.get(), "the interrupted listing should have failed");
+                relay.releaseReplies();
+
+                assertEquals('l', other.readByte(), "another open file on the connection");
+                assertTrue(share.list().length > 0, "a listing after the interrupted one");
+                assertEquals(connections, relay.acceptedConnections(), "the client had to reconnect");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a listing learns at once that its connection is gone")
+    void droppedListingIsSentAgain() throws Exception {
+        sentAgainAfterDrop(url -> context -> new SmbFile(url, context).list());
+    }
+
+    /** Not a transaction: the response that is sent for the second time must not remember the first. */
+    @Test
+    @DisplayName("an open whose connection is gone goes through when it is sent again")
+    void droppedOpenIsSentAgain() throws Exception {
+        sentAgainAfterDrop(url -> context -> {
+            try (SmbRandomAccessFile file = new SmbRandomAccessFile(new SmbFile(url + "smb1-dropped.txt", context), "r")) {
+                return file.readByte();
+            }
+        });
+    }
+
+    /** Drops the connection under a request waiting for its reply, which should then go through on a new one. */
+    private void sentAgainAfterDrop(final Function<String, Request> request) throws Exception {
+        final CIFSContext context = smb1Context();
+        try (TcpRelay relay = TcpRelay.to(samba.getHost(), samba.getMappedPort(445))) {
+            final String url = "smb://" + relay.host() + ":" + relay.port() + "/" + server().share() + "/";
+            final SmbFile share = new SmbFile(url, context);
+            writeFile(share, "smb1-dropped.txt", "listed");
+            assertTrue(share.list().length > 0, "the share should not be empty");
+            final int connections = relay.acceptedConnections();
+
+            relay.holdReplies();
+            final AtomicReference<Throwable> failure = new AtomicReference<>();
+            final Thread worker = new Thread(() -> {
+                try {
+                    request.apply(url).send(context);
+                } catch (final Throwable t) {
+                    failure.set(t);
+                }
+            }, "dropped-request");
+            worker.setDaemon(true);
+            worker.start();
+            awaitWaiting(worker);
+            relay.dropConnections();
+            relay.releaseReplies();
+
+            // well inside the response timeout, which is all that would end a wait that missed the failure
+            worker.join(TimeUnit.SECONDS.toMillis(10));
+            assertFalse(worker.isAlive(), "the request was still waiting for a reply on a connection that is gone");
+            assertNull(failure.get(), "the request should have gone through on a new connection");
+            assertTrue(relay.acceptedConnections() > connections, "the request did not go out again");
+        }
+    }
+
+    @FunctionalInterface
+    private interface Request {
+        Object send(CIFSContext context) throws Exception;
+    }
+
+    private static CIFSContext smb1Context() throws CIFSException {
+        final Properties props = new Properties();
+        props.setProperty("jcifs.client.minVersion", "SMB1");
+        props.setProperty("jcifs.client.maxVersion", "SMB1");
+        props.setProperty("jcifs.client.responseTimeout", "30000");
+        return server().context(props);
+    }
+
+    private static void awaitReceiverInsideReply() throws InterruptedException {
+        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            if (Thread.getAllStackTraces()
+                    .values()
+                    .stream()
+                    .anyMatch(stack -> Arrays.stream(stack).anyMatch(frame -> "doRecvSMB1".equals(frame.getMethodName())))) {
+                return;
+            }
+            Thread.sleep(10);
+        }
+        throw new AssertionError("the client never started reading the reply");
+    }
+}

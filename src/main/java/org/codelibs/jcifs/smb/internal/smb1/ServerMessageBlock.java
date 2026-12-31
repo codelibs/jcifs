@@ -991,6 +991,9 @@ public abstract class ServerMessageBlock implements CommonServerMessageBlockRequ
         this.flags2 = 0;
         this.errorCode = 0;
         this.received = false;
+        // a request that is sent again reuses its response, which must not still carry the last attempt's failure
+        this.isError = false;
+        this.exception = null;
         this.digest = null;
         this.uid = 0;
         this.tid = 0xFFFF;
