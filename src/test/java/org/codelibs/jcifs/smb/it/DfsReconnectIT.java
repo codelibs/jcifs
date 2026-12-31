@@ -1,0 +1,247 @@
+/*
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
+ */
+package org.codelibs.jcifs.smb.it;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.DialectVersion;
+import org.codelibs.jcifs.smb.impl.SmbException;
+import org.codelibs.jcifs.smb.impl.SmbFile;
+import org.codelibs.jcifs.smb.it.env.RequiresBackend;
+import org.codelibs.jcifs.smb.it.env.RequiresDialect;
+import org.codelibs.jcifs.smb.it.env.SmbBackend;
+import org.codelibs.jcifs.smb.it.env.TcpRelay;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * DFS links when a connection breaks or cannot be made.
+ *
+ * <p>
+ * The links of the Samba fixture name {@code localhost}, so a client that reaches the namespace by the loopback address
+ * of a relay takes a link to lead to another server, and connects to it through the same relay. That makes two
+ * connections of which one can be broken alone, on any port: unlike {@link DfsIT} these tests do not need 445.
+ * </p>
+ */
+@RequiresBackend(SmbBackend.SAMBA)
+@RequiresDialect(DialectVersion.SMB202) // the messages are read as SMB2
+class DfsReconnectIT extends AbstractSmbIT {
+
+    private static final int SMB2_CREATE = 0x05;
+
+    private SmbFile workDir;
+
+    @BeforeEach
+    void requireLinksToLocalhost() {
+        assumeTrue("localhost".equals(server().host()), "the links of the fixture name localhost");
+    }
+
+    @AfterEach
+    void removeFixtureFiles() {
+        deleteQuietly(this.workDir);
+    }
+
+    @Test
+    @DisplayName("a link to a share of the same name on another server is asked of that server")
+    void linkToTheSameShareNameOfAnotherServerConnectsThere() throws Exception {
+        final CIFSContext context = server().context();
+        final String name = "dfs-" + UUID.randomUUID() + ".txt";
+        this.workDir = new SmbFile(server().url(server().dfsRoot(), name), context);
+        try (OutputStream out = this.workDir.getOutputStream()) {
+            out.write("real".getBytes(StandardCharsets.UTF_8));
+        }
+
+        try (TcpRelay relay = TcpRelay.to(server().host(), server().port())) {
+            assertEquals("real", read(context, root(relay) + "samename/" + name));
+            assertEquals(2, relay.acceptedConnections());
+        }
+    }
+
+    @Test
+    @DisplayName("a request repeated after a broken connection asks for the path on the link's target")
+    void repeatedRequestAsksForThePathOnTheTarget() throws Exception {
+        final CIFSContext context = server().context();
+        final String dirName = "dfs-" + UUID.randomUUID();
+        this.workDir = new SmbFile(server().url(server().share(), dirName + "/"), context);
+        this.workDir.mkdir();
+        writeFile(this.workDir, "file.txt", "real");
+
+        try (TcpRelay relay = TcpRelay.to(server().host(), server().port())) {
+            final AtomicBoolean dropped = new AtomicBoolean();
+            relay.inspectMessages((fromServer, message) -> {
+                // the open sent to the target, which names the path below its share
+                if (!fromServer && isCreateOf(message, dirName + "\\file.txt") && dropped.compareAndSet(false, true)) {
+                    relay.dropConnections();
+                }
+            });
+
+            assertEquals("real", read(context, root(relay) + "link/" + dirName + "/file.txt"));
+            assertTrue(dropped.get(), "the open on the target should have been cut off");
+        }
+    }
+
+    @Test
+    @DisplayName("a child of the namespace stays on its target when the connection to it breaks")
+    void childOfTheNamespaceStaysOnItsTarget() throws Exception {
+        final CIFSContext context = server().context();
+
+        try (TcpRelay relay = TcpRelay.to(server().host(), server().port())) {
+            // the second connection is the one to the target
+            final AtomicBoolean armed = dropDuringAListing(relay, 1);
+            try (SmbFile namespace = new SmbFile(root(relay), context); SmbFile link = child(namespace, "link/")) {
+                assertTrue(names(link).contains("target.txt"));
+                assertEquals(2, relay.acceptedConnections(), "one connection to the namespace and one to the target");
+
+                armed.set(true);
+                final List<String> after = names(link);
+
+                assertFalse(armed.get(), "the listing should have been cut off");
+                assertTrue(after.contains("target.txt"), "the target share should still be listed, got " + after);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a child of a directory on a target connects again to its own target")
+    void childOfATargetConnectsAgainToItsOwnTarget() throws Exception {
+        final CIFSContext context = server().context();
+
+        try (TcpRelay relay = TcpRelay.to(server().host(), server().port())) {
+            // "back" leads to the address the namespace was reached by, over the first connection
+            final AtomicBoolean armed = dropDuringAListing(relay, 0);
+            try (SmbFile parent = new SmbFile(root(relay) + "interlink/", context); SmbFile link = child(parent, "back/")) {
+                assertTrue(names(link).contains("target.txt"));
+
+                armed.set(true);
+                final List<String> after = names(link);
+
+                assertFalse(armed.get(), "the listing should have been cut off");
+                assertTrue(after.contains("target.txt"), "the target share should still be listed, got " + after);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a link of a second root is followed after the connection to that root breaks")
+    void linkOfASecondRootIsFollowedAfterABrokenConnection() throws Exception {
+        final CIFSContext context = server().context();
+
+        try (TcpRelay relay = TcpRelay.to(server().host(), server().port())) {
+            final AtomicBoolean dropped = new AtomicBoolean();
+            relay.inspectMessages((fromServer, message) -> {
+                // the open sent to the second root, before it has said that the path leads elsewhere
+                if (!fromServer && isCreate(message) && createName(message).endsWith("dfs2\\link\\target.txt")
+                        && dropped.compareAndSet(false, true)) {
+                    relay.dropConnection(1);
+                }
+            });
+
+            assertEquals("target file contents\n", read(context, root(relay) + "interlink/link/target.txt"));
+            assertTrue(dropped.get(), "the open on the second root should have been cut off");
+        }
+    }
+
+    @Test
+    @DisplayName("a child of the namespace whose target cannot be reached is not answered by the namespace")
+    void childOfTheNamespaceWithoutATargetKeepsFailing() throws Exception {
+        final CIFSContext context = server().context();
+        // the referral is known from here on, so it moves a child's location before the connection to the target fails
+        try (SmbFile broken = new SmbFile(server().url(server().dfsRoot(), "broken/"), context)) {
+            assertThrows(SmbException.class, broken::exists);
+        }
+
+        try (SmbFile namespace = new SmbFile(server().url(server().dfsRoot()), context); SmbFile link = child(namespace, "broken/")) {
+            assertThrows(SmbException.class, link::listFiles);
+            // the location now names the target, so only that may answer
+            assertThrows(SmbException.class, link::listFiles);
+            assertThrows(SmbException.class, link::getSecurity);
+        }
+    }
+
+    @Test
+    @DisplayName("a child of the namespace whose first target is down stays on the next one")
+    void childOfTheNamespaceStaysOnTheTargetThatAnswers() throws Exception {
+        final CIFSContext context = server().context();
+
+        try (SmbFile namespace = new SmbFile(server().url(server().dfsRoot()), context); SmbFile link = child(namespace, "multi/")) {
+            for (int i = 0; i < 2; i++) {
+                final List<String> names = names(link);
+                assertTrue(names.contains("target.txt"), "the reachable target should be listed, got " + names);
+            }
+        }
+    }
+
+    private String root(final TcpRelay relay) {
+        return "smb://" + relay.host() + ":" + relay.port() + "/" + server().dfsRoot() + "/";
+    }
+
+    /** A child as a walk of the parent finds it: it starts out on the parent's connection. */
+    private static SmbFile child(final SmbFile parent, final String name) throws IOException {
+        return Arrays.stream(parent.listFiles()).filter(f -> name.equals(f.getName())).findFirst().orElseThrow();
+    }
+
+    private static List<String> names(final SmbFile dir) throws IOException {
+        return Arrays.stream(dir.listFiles()).map(SmbFile::getName).toList();
+    }
+
+    /** Once armed, cuts that connection of the relay as the next listing of a share's root is asked for. */
+    private static AtomicBoolean dropDuringAListing(final TcpRelay relay, final int connection) {
+        final AtomicBoolean armed = new AtomicBoolean();
+        relay.inspectMessages((fromServer, message) -> {
+            if (!fromServer && isCreateOf(message, "") && armed.compareAndSet(true, false)) {
+                relay.dropConnection(connection);
+            }
+        });
+        return armed;
+    }
+
+    private static boolean isCreate(final byte[] message) {
+        return (message[0] & 0xFF) == 0xFE && message[12] == SMB2_CREATE;
+    }
+
+    private static boolean isCreateOf(final byte[] message, final String name) {
+        return isCreate(message) && name.equals(createName(message));
+    }
+
+    private static String createName(final byte[] message) {
+        // NameOffset and NameLength of the request, which follows the 64 byte header
+        final int offset = (message[108] & 0xFF) | (message[109] & 0xFF) << 8;
+        final int length = (message[110] & 0xFF) | (message[111] & 0xFF) << 8;
+        return new String(message, offset, length, StandardCharsets.UTF_16LE);
+    }
+
+    private static String read(final CIFSContext context, final String url) throws Exception {
+        try (SmbFile file = new SmbFile(url, context); InputStream in = file.getInputStream()) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+}
