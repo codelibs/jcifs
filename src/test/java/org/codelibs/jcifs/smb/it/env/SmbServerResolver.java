@@ -114,6 +114,22 @@ public final class SmbServerResolver {
     }
 
     /**
+     * @param minor a 4.x release of Samba
+     * @return true when the Samba container this run started is older than that release. A Windows server, or a server
+     *         this run did not start, is taken to be new enough.
+     * @throws Exception if the version cannot be read
+     */
+    public static boolean sambaOlderThan(final int minor) throws Exception {
+        resolve();
+        if (container == null) {
+            return false;
+        }
+        // "Version 4.15.13"
+        final String[] version = container.execInContainer("smbd", "--version").getStdout().trim().split("[ .]");
+        return Integer.parseInt(version[1]) == 4 && Integer.parseInt(version[2]) < minor;
+    }
+
+    /**
      * @return true when the environment forbids skipping integration tests
      */
     public static boolean required() {

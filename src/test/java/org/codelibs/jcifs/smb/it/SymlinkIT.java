@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -30,6 +31,7 @@ import org.codelibs.jcifs.smb.impl.SmbSymlinkException;
 import org.codelibs.jcifs.smb.it.env.RequiresBackend;
 import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.codelibs.jcifs.smb.it.env.SmbBackend;
+import org.codelibs.jcifs.smb.it.env.SmbServerResolver;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -154,7 +156,12 @@ class SymlinkIT extends AbstractSmbIT {
     // that has to keep being true for any caller who has not opted into
     // following.
 
+    private static void assumeLinksAreReported() throws Exception {
+        assumeFalse(SmbServerResolver.sambaOlderThan(22), "Samba reports symbolic links to the client only from 4.22 on");
+    }
+
     private SmbFile reporting(final String name) throws Exception {
+        assumeLinksAreReported();
         return new SmbFile(server().url(server().symlinkShare(), name), server().context());
     }
 
@@ -254,6 +261,7 @@ class SymlinkIT extends AbstractSmbIT {
     // importantly - what does not.
 
     private SmbFile followingLinks(final String name) throws Exception {
+        assumeLinksAreReported();
         final Properties props = new Properties();
         props.setProperty("jcifs.client.followSymlinks", "true");
         return new SmbFile(server().url(server().symlinkShare(), name), server().context(props));
