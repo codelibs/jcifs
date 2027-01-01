@@ -203,13 +203,18 @@ public class SmbRandomAccessFile implements DataOutput, DataInput {
         }
 
         int w;
-        do {
-            w = len > writeSize ? writeSize : len;
-            file.send(new SmbComWriteAndX(file.fid, fp, len - w, b, off, w, null), write_andx_resp);
-            fp += write_andx_resp.count;
-            len -= write_andx_resp.count;
-            off += write_andx_resp.count;
-        } while (len > 0);
+        try {
+            do {
+                w = len > writeSize ? writeSize : len;
+                file.send(new SmbComWriteAndX(file.fid, fp, len - w, b, off, w, null), write_andx_resp);
+                fp += write_andx_resp.count;
+                len -= write_andx_resp.count;
+                off += write_andx_resp.count;
+            } while (len > 0);
+        } finally {
+            // length() must not go on answering with the size the file had before
+            file.clearAttributeCache();
+        }
     }
 
     /**
@@ -253,8 +258,16 @@ public class SmbRandomAccessFile implements DataOutput, DataInput {
         if (!file.isOpen()) {
             file.open(openFlags, access, SmbFile.ATTR_NORMAL, options);
         }
-        final SmbComWriteResponse rsp = new SmbComWriteResponse();
-        file.send(new SmbComWrite(file.fid, (int) (newLength & 0xFFFFFFFFL), 0, tmp, 0, 0), rsp);
+        if (newLength > 0xFFFFFFFFL) {
+            // SMB_COM_WRITE carries 32 bits of the length and would cut the file to what is left of it
+            if (!file.tree.session.transport.hasCapability(SmbConstants.CAP_NT_SMBS)) {
+                throw new SmbException("The server cannot set a file length of more than 32 bits");
+            }
+            file.send(new Trans2SetFileInformation(file.fid, newLength), new Trans2SetFileInformationResponse());
+        } else {
+            file.send(new SmbComWrite(file.fid, (int) newLength, 0, tmp, 0, 0), new SmbComWriteResponse());
+        }
+        file.clearAttributeCache();
     }
 
     /**

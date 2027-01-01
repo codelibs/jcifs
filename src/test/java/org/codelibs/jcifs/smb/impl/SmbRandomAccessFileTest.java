@@ -382,6 +382,18 @@ public class SmbRandomAccessFileTest {
     }
 
     @Test
+    @DisplayName("setLength(): a length of more than 32 bits is refused where only SmbComWrite is there to send it")
+    void setLength_legacy_refusesMoreThan32Bits() throws Exception {
+        SmbRandomAccessFile raf = newInstance("rw", false, false, false);
+        SmbFileHandleImpl fh = (SmbFileHandleImpl) getField(raf, "handle");
+        SmbTreeHandleImpl tree = fh.getTree();
+
+        assertThrows(SmbException.class, () -> raf.setLength(1L << 32));
+
+        verify(tree, never()).send(any(SmbComWrite.class), any(SmbComWriteResponse.class), any(RequestParam.class));
+    }
+
+    @Test
     @DisplayName("readBoolean/readByte/readUnsignedByte: decode 1-byte values")
     void read_oneByteVariants() throws Exception {
         SmbRandomAccessFile raf = spy(newInstance("r", false, false, false));

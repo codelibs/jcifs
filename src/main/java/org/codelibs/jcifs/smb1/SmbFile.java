@@ -803,6 +803,10 @@ public class SmbFile extends URLConnection implements SmbConstants {
         }
     }
 
+    void clearAttributeCache() {
+        attrExpiration = sizeExpiration = 0;
+    }
+
     void send(final ServerMessageBlock request, final ServerMessageBlock response) throws SmbException {
         for (;;) {
             resolveDfs(request);
@@ -2166,7 +2170,7 @@ public class SmbFile extends URLConnection implements SmbConstants {
         }
 
         attrExpiration = sizeExpiration = 0;
-        dest.attrExpiration = 0;
+        dest.clearAttributeCache();
 
         /*
          * Rename Request / Response
@@ -2350,6 +2354,7 @@ public class SmbFile extends URLConnection implements SmbConstants {
                     se.printStackTrace(log);
                 }
             } finally {
+                dest.clearAttributeCache();
                 close();
             }
         }
