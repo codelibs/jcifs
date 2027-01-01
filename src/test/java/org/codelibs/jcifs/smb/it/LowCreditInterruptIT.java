@@ -24,9 +24,15 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Properties;
 import java.util.Random;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.DialectVersion;
 import org.codelibs.jcifs.smb.impl.SmbFile;
@@ -40,6 +46,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.DockerClientFactory;
@@ -49,8 +56,9 @@ import org.testcontainers.images.builder.ImageFromDockerfile;
 import org.testcontainers.images.builder.Transferable;
 
 /**
- * Interrupted transfers against a server that allows only a few credits, where the credits granted by the replies
- * nobody waited for are needed for the next request to go out at all.
+ * Interrupted transfers and lost connections against a server that allows only a few credits, where the credits granted
+ * by the replies nobody waited for are needed for the next request to go out at all, and more requests than there are
+ * credits wait for one.
  *
  * <p>
  * The shared server allows thousands, so this class starts its own from the same image.
@@ -87,6 +95,42 @@ class LowCreditInterruptIT extends AbstractSmbIT {
     static void stopServer() {
         if (samba != null) {
             samba.stop();
+        }
+    }
+
+    @Test
+    @DisplayName("requests waiting for a credit when the connection is lost are sent on the next one")
+    void waitingRequestsSurviveALostConnection() throws Exception {
+        final Properties props = new Properties();
+        props.setProperty("jcifs.client.responseTimeout", "60000");
+        final CIFSContext context = server().context(props);
+        // more than there are credits, so that some wait for one
+        final ExecutorService threads = Executors.newFixedThreadPool(MAX_CREDITS * 3);
+        try (TcpRelay relay = TcpRelay.to(samba.getHost(), samba.getMappedPort(445))) {
+            final String url = "smb://" + relay.host() + ":" + relay.port() + "/" + server().share() + "/";
+            try (SmbFile share = new SmbFile(url, context)) {
+                assertTrue(share.exists());
+            }
+            relay.holdReplies();
+            final List<Future<Boolean>> results = new ArrayList<>();
+            for (int i = 0; i < MAX_CREDITS * 3; i++) {
+                final String missing = url + "no-such-file-" + i;
+                results.add(threads.submit(() -> {
+                    try (SmbFile file = new SmbFile(missing, context)) {
+                        return file.exists();
+                    }
+                }));
+            }
+            // nothing tells that they all wait; with the replies held, those past the credits granted do
+            Thread.sleep(2000);
+            relay.dropConnections();
+            relay.releaseReplies();
+            for (final Future<Boolean> result : results) {
+                // well within the response timeout, which is what a request left waiting would take
+                assertFalse(result.get(30, TimeUnit.SECONDS));
+            }
+        } finally {
+            threads.shutdownNow();
         }
     }
 

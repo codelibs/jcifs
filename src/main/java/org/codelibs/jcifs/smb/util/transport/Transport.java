@@ -605,11 +605,18 @@ public abstract class Transport implements Runnable, AutoCloseable {
     private void failPending(final Exception cause) {
         this.lossCause = cause;
         this.lostReceiver = Thread.currentThread();
+        connectionLost();
         for (final Response response : this.response_map.values()) {
             if (!isComplete(response)) {
                 response.exception(cause);
             }
         }
+    }
+
+    /**
+     * Called by the receiver when it gives up on the connection, before it locks the transport.
+     */
+    protected void connectionLost() {
     }
 
     /**
