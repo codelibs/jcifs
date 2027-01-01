@@ -371,8 +371,9 @@ public class DfsReferralDataImpl implements DfsReferralDataInternal {
         dr.expiration = n.getExpiration();
         dr.path = n.getPath();
         dr.pathConsumed = this.pathConsumed + n.getPathConsumed();
-        if (this.path != null) {
-            dr.pathConsumed -= this.path != null ? this.path.length() + 1 : 0;
+        // what this referral put in front of the remainder before the next one was asked for
+        if (this.path != null && !this.path.isEmpty()) {
+            dr.pathConsumed -= this.path.length() + 1;
         }
         dr.domain = n.getDomain();
         return dr;

@@ -70,7 +70,7 @@ class DfsIT extends AbstractSmbIT {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "sublink/", "sublink", "nested/", "link-extra/" })
+    @ValueSource(strings = { "sublink/", "sublink", "nested/", "link-extra/", "link-extra" })
     @DisplayName("delete() does not reach through a link")
     void deleteDoesNotReachThroughALink(final String name) throws Exception {
         final CIFSContext context = server().context();
@@ -92,6 +92,15 @@ class DfsIT extends AbstractSmbIT {
 
         try (SmbFile kept = new SmbFile(this.decoy.getURL().toString(), server().context())) {
             assertTrue(kept.exists(), "delete() on " + name + " removed what is behind the link");
+        }
+    }
+
+    @Test
+    @DisplayName("a link is reached by a URL without a trailing slash")
+    void linkIsReachedWithoutATrailingSlash() throws Exception {
+        try (SmbFile link = new SmbFile(server().url(server().dfsRoot(), "link"), server().context())) {
+            assertTrue(link.exists());
+            assertTrue(link.isDirectory());
         }
     }
 
