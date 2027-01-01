@@ -251,10 +251,12 @@ public abstract class ServerMessageBlock2Response extends ServerMessageBlock2 im
      */
     @Override
     public final void exception(final Exception e) {
-        this.error = true;
-        this.exception = e;
-        this.received = true;
+        // a waiter looks for a failure and then for the reply, holding this monitor: set in between, a failed
+        // request would read as answered
         synchronized (this) {
+            this.error = true;
+            this.exception = e;
+            this.received = true;
             notifyAll();
         }
     }
