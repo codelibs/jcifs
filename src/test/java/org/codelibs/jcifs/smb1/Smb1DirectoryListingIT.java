@@ -18,6 +18,7 @@ package org.codelibs.jcifs.smb1;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
@@ -152,6 +153,31 @@ class Smb1DirectoryListingIT extends AbstractSmbIT {
         final SmbFile dir = new SmbFile(url, new NtlmPasswordAuthentication("", server().user(), server().password()));
 
         assertEquals(163, dir.list().length);
+    }
+
+    @Test
+    @DisplayName("the legacy client's delete() does not reach through a link to a folder of a share")
+    void legacyDeleteDoesNotReachThroughALink() throws Exception {
+        final CIFSContext context = server().context(smb1Properties());
+        final String server = "smb://" + samba.getHost() + ":" + samba.getMappedPort(445) + "/";
+        final String folder = server + server().share() + "/guarded/";
+        try (org.codelibs.jcifs.smb.impl.SmbFile dir = new org.codelibs.jcifs.smb.impl.SmbFile(folder, context)) {
+            if (!dir.exists()) {
+                dir.mkdir();
+            }
+        }
+        final String kept = folder + "kept-" + UUID.randomUUID() + ".txt";
+        try (org.codelibs.jcifs.smb.impl.SmbFile file = new org.codelibs.jcifs.smb.impl.SmbFile(kept, context)) {
+            file.createNewFile();
+        }
+
+        // the "sublink" link of the namespace leads to that folder
+        final SmbFile link = new SmbFile(server + "dfs/sublink/", new NtlmPasswordAuthentication("", server().user(), server().password()));
+        assertThrows(SmbException.class, link::delete);
+
+        try (org.codelibs.jcifs.smb.impl.SmbFile file = new org.codelibs.jcifs.smb.impl.SmbFile(kept, context)) {
+            assertTrue(file.exists(), "delete() on the link removed what is behind it");
+        }
     }
 
     private static String directoryUrl() {
