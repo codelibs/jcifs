@@ -18,11 +18,15 @@ package org.codelibs.jcifs.smb1;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.io.OutputStream;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -152,6 +156,80 @@ class Smb1DirectoryListingIT extends AbstractSmbIT {
         final SmbFile dir = new SmbFile(url, new NtlmPasswordAuthentication("", server().user(), server().password()));
 
         assertEquals(163, dir.list().length);
+    }
+
+    @Test
+    @DisplayName("the legacy client's delete() does not reach through a link to a folder of a share")
+    void legacyDeleteDoesNotReachThroughALink() throws Exception {
+        final CIFSContext context = server().context(smb1Properties());
+        final String server = "smb://" + samba.getHost() + ":" + samba.getMappedPort(445) + "/";
+        final String folder = server + server().share() + "/guarded/";
+        try (org.codelibs.jcifs.smb.impl.SmbFile dir = new org.codelibs.jcifs.smb.impl.SmbFile(folder, context)) {
+            if (!dir.exists()) {
+                dir.mkdir();
+            }
+        }
+        final String kept = folder + "kept-" + UUID.randomUUID() + ".txt";
+        try (org.codelibs.jcifs.smb.impl.SmbFile file = new org.codelibs.jcifs.smb.impl.SmbFile(kept, context)) {
+            file.createNewFile();
+        }
+
+        // the "sublink" link of the namespace leads to that folder
+        final SmbFile link = new SmbFile(server + "dfs/sublink/", new NtlmPasswordAuthentication("", server().user(), server().password()));
+        assertThrows(SmbException.class, link::delete);
+
+        try (org.codelibs.jcifs.smb.impl.SmbFile file = new org.codelibs.jcifs.smb.impl.SmbFile(kept, context)) {
+            assertTrue(file.exists(), "delete() on the link removed what is behind it");
+        }
+    }
+
+    /** A path sent share-relative but marked as a DFS path loses its first two names on the way. */
+    @Test
+    @DisplayName("the legacy client reads and writes the named file below a link, not one near the root of the target")
+    void legacyRequestsBelowALinkReachTheNamedFile() throws Exception {
+        final CIFSContext context = server().context(smb1Properties());
+        final String server = "smb://" + samba.getHost() + ":" + samba.getMappedPort(445) + "/";
+        final String share = server + server().share() + "/";
+        final String name = "file-" + UUID.randomUUID() + ".txt";
+        final String folder = "dir-" + UUID.randomUUID() + "/";
+        for (final String dir : new String[] { folder, folder + "sub/" }) {
+            try (org.codelibs.jcifs.smb.impl.SmbFile made = new org.codelibs.jcifs.smb.impl.SmbFile(share + dir, context)) {
+                made.mkdir();
+            }
+        }
+        write(share + name, "at the root", context);
+        write(share + folder + "sub/" + name, "below", context);
+        final NtlmPasswordAuthentication auth = new NtlmPasswordAuthentication("", server().user(), server().password());
+        // the "link" link of the namespace leads to the share
+        final String viaLink = server + "dfs/link/" + folder + "sub/" + name;
+
+        try (InputStream in = new SmbFile(viaLink, auth).getInputStream()) {
+            assertEquals("below", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        }
+        try (OutputStream out = new SmbFile(viaLink, auth).getOutputStream()) {
+            out.write("written".getBytes(StandardCharsets.UTF_8));
+        }
+
+        assertEquals("at the root", read(share + name, context));
+        assertEquals("written", read(share + folder + "sub/" + name, context));
+        // "interlink" leads to another namespace, whose own "link" leads to the same share
+        try (InputStream in = new SmbFile(server + "dfs/interlink/link/" + folder + "sub/" + name, auth).getInputStream()) {
+            assertEquals("written", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
+    private static void write(final String url, final String contents, final CIFSContext context) throws Exception {
+        try (org.codelibs.jcifs.smb.impl.SmbFile file = new org.codelibs.jcifs.smb.impl.SmbFile(url, context);
+                OutputStream out = file.getOutputStream()) {
+            out.write(contents.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static String read(final String url, final CIFSContext context) throws Exception {
+        try (org.codelibs.jcifs.smb.impl.SmbFile file = new org.codelibs.jcifs.smb.impl.SmbFile(url, context);
+                InputStream in = file.getInputStream()) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
     }
 
     private static String directoryUrl() {

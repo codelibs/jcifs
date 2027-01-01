@@ -423,6 +423,8 @@ public class SmbFile extends URLConnection implements SmbConstants {
     private int shareAccess = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     private SmbComBlankResponse blank_resp = null;
     private DfsReferral dfsReferral = null; // For getDfsPath() and getServerWithDfs()
+    /** Set once a referral has consumed the whole name: it is then the name of a DFS link itself. */
+    private boolean dfsLink;
 
     /**
      * DFS resolver instance
@@ -774,8 +776,9 @@ public class SmbFile extends URLConnection implements SmbConstants {
                 dr.pathConsumed = unc.length();
             }
             String dunc = unc.substring(dr.pathConsumed);
-            if (dunc.equals("")) {
+            if (dunc.equals("") || dunc.equals("\\")) {
                 dunc = "\\";
+                dfsLink = true;
             }
             if (!dr.path.equals("")) {
                 dunc = "\\" + dr.path + dunc;
@@ -787,7 +790,10 @@ public class SmbFile extends URLConnection implements SmbConstants {
             }
             if (request != null) {
                 request.path = dunc;
-                request.flags2 |= SmbConstants.FLAGS2_RESOLVE_PATHS_IN_DFS;
+                // the path is now relative to the share the referral names: marked as a DFS path, the server would take
+                // its first two names for a server and a share. Should that share be a namespace itself, SmbTree.send
+                // writes the path out in full and marks it.
+                request.flags2 &= ~SmbConstants.FLAGS2_RESOLVE_PATHS_IN_DFS;
             }
         } else if (tree.inDomainDfs && !(request instanceof NtTransQuerySecurityDesc) && !(request instanceof SmbComClose)
                 && !(request instanceof SmbComFindClose2)) {
@@ -2436,6 +2442,15 @@ public class SmbFile extends URLConnection implements SmbConstants {
         delete(unc);
     }
 
+    /**
+     * A link leads into another share, or a folder of one, and deleting it here would delete what is there.
+     */
+    private void refuseToDeleteThroughALink() throws SmbException {
+        if (dfsLink) {
+            throw new SmbException("Cannot delete through a DFS link: the delete would remove what the link leads to");
+        }
+    }
+
     void delete(final String fileName) throws SmbException {
         if (getUncPath0().length() == 1) {
             throw new SmbException("Invalid operation for workgroups, servers, or shares");
@@ -2455,6 +2470,8 @@ public class SmbFile extends URLConnection implements SmbConstants {
             attrExpiration = System.currentTimeMillis() + attrExpirationPeriod;
             isExists = true;
         }
+        // asking for the attributes, here or in exists(), has followed a link the name may be
+        refuseToDeleteThroughALink();
 
         if ((attributes & ATTR_READONLY) != 0) {
             setReadWrite();
@@ -2475,6 +2492,8 @@ public class SmbFile extends URLConnection implements SmbConstants {
 
             try {
                 final SmbFile[] l = listFiles("*", ATTR_DIRECTORY | ATTR_HIDDEN | ATTR_SYSTEM, null, null);
+                // a listed entry is known without having been asked for: only now is it seen to be a link
+                refuseToDeleteThroughALink();
                 for (final SmbFile element : l) {
                     element.delete();
                 }

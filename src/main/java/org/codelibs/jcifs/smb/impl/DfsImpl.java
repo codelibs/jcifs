@@ -395,32 +395,38 @@ public class DfsImpl implements DfsResolver {
     private DfsReferralDataInternal resolveIntermediates(final CIFSContext tf, final String path, final int depthLimit,
             final DfsReferralDataInternal dr) throws SmbAuthException {
         DfsReferralDataInternal res = null;
-        final DfsReferralDataInternal start = dr;
-        DfsReferralDataInternal r = start;
+        DfsReferralDataInternal last = null;
+        DfsReferralDataInternal r = dr;
         do {
-            r = start.next();
-            final String refPath = dr.getPath() != null ? '\\' + dr.getPath() : "";
+            // a link to the root of another namespace has no path: a separator in its place would be a character that
+            // the next referral does not consume
+            final String refPath = r.getPath() != null && !r.getPath().isEmpty() ? '\\' + r.getPath() : "";
             final String nextPath = refPath + (path != null ? path.substring(r.getPathConsumed()) : "");
             if (log.isDebugEnabled()) {
                 log.debug(String.format("Intermediate referral, server %s share %s refPath %s origPath %s nextPath %s", r.getServer(),
                         r.getShare(), r.getPath(), path, nextPath));
             }
             final DfsReferralData nextstart = resolve(tf, r.getServer(), r.getShare(), nextPath, depthLimit - 1);
-            final DfsReferralData next = nextstart;
 
-            if (next != null) {
+            if (nextstart != null) {
+                DfsReferralData next = nextstart;
                 do {
                     if (log.isDebugEnabled()) {
                         log.debug("Next referral is " + next);
                     }
+                    final DfsReferralDataInternal combined = r.combine(next);
                     if (res == null) {
-                        res = r.combine(next);
+                        res = combined;
                     } else {
-                        res.append(r.combine(next));
+                        // after the last one, so that the targets keep their order
+                        last.append(combined);
                     }
+                    last = combined;
+                    next = next.next();
                 } while (next != nextstart);
             }
-        } while (r != start);
+            r = r.next();
+        } while (r != dr);
 
         if (res != null) {
             return res;
@@ -727,26 +733,25 @@ public class DfsImpl implements DfsResolver {
         }
 
         key = key.toLowerCase(Locale.ROOT);
+        // cached keys end with a separator, so that a link does not match a name that only starts like it;
+        // without one here the link itself would not be found, and be asked for again until the request gives up.
+        // The root of the namespace is no link, and stays as it is.
+        if (!path.equals("\\") && !key.endsWith("\\")) {
+            key += '\\';
+        }
 
-        final int searchLen = key.length();
+        // the longest one: a referral for the namespace root, should there be one, starts every link in it
+        String longest = null;
         for (final String cachedKey : refs.map.keySet()) {
-            final int cachedKeyLen = cachedKey.length();
-
-            boolean match = false;
-            if (cachedKeyLen == searchLen) {
-                match = cachedKey.equals(key);
-            } else if (cachedKeyLen < searchLen) {
-                match = key.startsWith(cachedKey);
-            } else if (log.isTraceEnabled()) {
-                log.trace(key + " vs. " + cachedKey);
+            if (key.startsWith(cachedKey) && (longest == null || cachedKey.length() > longest.length())) {
+                longest = cachedKey;
             }
-
-            if (match) {
-                if (log.isDebugEnabled()) {
-                    log.debug("Matched " + cachedKey);
-                }
-                return refs.map.get(cachedKey);
+        }
+        if (longest != null) {
+            if (log.isDebugEnabled()) {
+                log.debug("Matched " + longest);
             }
+            return refs.map.get(longest);
         }
         if (log.isTraceEnabled()) {
             log.trace("No match for " + key);

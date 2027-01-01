@@ -32,6 +32,7 @@ import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.CloseableIterator;
 import org.codelibs.jcifs.smb.DialectVersion;
 import org.codelibs.jcifs.smb.SmbResource;
+import org.codelibs.jcifs.smb.impl.SmbException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.it.env.RequiresDfs;
 import org.codelibs.jcifs.smb.it.env.RequiresDialect;
@@ -66,6 +67,41 @@ class DfsIT extends AbstractSmbIT {
 
     private String dfsPath(final String link) {
         return server().url(server().dfsRoot(), link + "/");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "sublink/", "sublink", "nested/", "link-extra/", "link-extra" })
+    @DisplayName("delete() does not reach through a link")
+    void deleteDoesNotReachThroughALink(final String name) throws Exception {
+        final CIFSContext context = server().context();
+        // link-extra leads to the root of its target share, the others to a folder of one
+        final String target = name.startsWith("link-extra") ? server().url("users") : server().url("share", "guarded/");
+        try (SmbFile folder = new SmbFile(target, context)) {
+            if (!folder.exists()) {
+                folder.mkdir();
+            }
+        }
+        this.decoy = new SmbFile(target + "kept-" + UUID.randomUUID() + ".txt", context);
+        try (OutputStream out = this.decoy.getOutputStream()) {
+            out.write('x');
+        }
+
+        try (SmbFile named = new SmbFile(server().url(server().dfsRoot()) + name, server().context())) {
+            assertThrows(SmbException.class, named::delete);
+        }
+
+        try (SmbFile kept = new SmbFile(this.decoy.getURL().toString(), server().context())) {
+            assertTrue(kept.exists(), "delete() on " + name + " removed what is behind the link");
+        }
+    }
+
+    @Test
+    @DisplayName("a link is reached by a URL without a trailing slash")
+    void linkIsReachedWithoutATrailingSlash() throws Exception {
+        try (SmbFile link = new SmbFile(server().url(server().dfsRoot(), "link"), server().context())) {
+            assertTrue(link.exists());
+            assertTrue(link.isDirectory());
+        }
     }
 
     @Test

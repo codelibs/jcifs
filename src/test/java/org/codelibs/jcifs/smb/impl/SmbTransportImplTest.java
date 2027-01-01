@@ -17,6 +17,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.io.IOException;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.ArgumentMatchers.any;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -59,8 +60,14 @@ import org.codelibs.jcifs.smb.internal.smb1.com.SmbComNegotiateResponse;
 import org.codelibs.jcifs.smb.internal.smb1.SMB1SigningDigest;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndX;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComReadAndXResponse;
+import org.codelibs.jcifs.smb.internal.smb2.ServerMessageBlock2Request;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2Constants;
 import org.codelibs.jcifs.smb.internal.smb2.Smb2EncryptionContext;
+import org.codelibs.jcifs.smb.internal.smb2.Smb2SigningDigest;
+import org.codelibs.jcifs.smb.internal.smb2.create.Smb2CloseRequest;
+import org.codelibs.jcifs.smb.internal.smb2.create.Smb2CreateRequest;
+import org.codelibs.jcifs.smb.internal.smb2.info.Smb2QueryDirectoryRequest;
+import org.codelibs.jcifs.smb.internal.smb2.info.Smb2QueryInfoRequest;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2ReadResponse;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2WriteRequest;
 import org.codelibs.jcifs.smb.internal.smb2.nego.EncryptionNegotiateContext;
@@ -143,6 +150,79 @@ class SmbTransportImplTest {
             }
         }
         throw new NoSuchFieldException(name);
+    }
+
+    private SmbTransportImpl compoundPeer(final DialectVersion dialect) {
+        when(cfg.getMaximumBufferSize()).thenReturn(65536);
+        when(cfg.isAllowCompound(any())).thenReturn(true);
+        final Smb2NegotiateResponse negotiated = mock(Smb2NegotiateResponse.class);
+        when(negotiated.getSelectedDialect()).thenReturn(dialect);
+        final SmbTransportImpl peer = spy(transport);
+        setField(peer, "smb2", true);
+        setField(peer, "negotiated", negotiated);
+        setField(peer, "credits", new java.util.concurrent.Semaphore(3));
+        doReturn(false).when(peer).isDisconnected();
+        return peer;
+    }
+
+    @ParameterizedTest
+    @ValueSource(classes = { SmbSymlinkException.class, DfsReferral.class })
+    void redirectedOpenRetainsTheUnsentDirectoryQuery(final Class<? extends SmbException> redirect) throws Exception {
+        final SmbTransportImpl peer = compoundPeer(DialectVersion.SMB202);
+        final Smb2CreateRequest create = new Smb2CreateRequest(cfg, "link");
+        final Smb2QueryDirectoryRequest query = new Smb2QueryDirectoryRequest(cfg);
+        create.chain(query);
+        final Smb2SigningDigest digest = mock(Smb2SigningDigest.class);
+        create.setDigest(digest);
+        doAnswer(invocation -> {
+            final ServerMessageBlock2Request<?> head = invocation.getArgument(0);
+            assertNull(head.getNext());
+            head.getResponse().received();
+            return null;
+        }).when(peer).doSend(any(Request.class));
+        doThrow(redirect).doCallRealMethod().when(peer).checkStatus2(any(), any());
+
+        assertThrows(redirect, () -> peer.sendrecv(create, null, Set.of()));
+        assertSame(query, create.getNext());
+        assertFalse(query.getResponse().isReceived());
+        create.reset();
+        create.setPath("target");
+        create.setDigest(digest);
+        peer.sendrecv(create, null, Set.of());
+        verify(peer).doSend(query);
+        assertTrue(query.getResponse().isReceived());
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "SMB202, true, 3", "SMB202, false, 1", "SMB210, true, 1", "SMB311, true, 1" })
+    void onlySignedSmb202SplitsRelatedCommands(final DialectVersion dialect, final boolean signed, final int sends) throws Exception {
+        final SmbTransportImpl peer = compoundPeer(dialect);
+        final Smb2CreateRequest create = new Smb2CreateRequest(cfg, "file");
+        final Smb2QueryInfoRequest query = new Smb2QueryInfoRequest(cfg);
+        final Smb2CloseRequest close = new Smb2CloseRequest(cfg, "file");
+        create.chain(query);
+        query.chain(close);
+        final Smb2SigningDigest digest = signed ? new Smb2SigningDigest(new byte[16], dialect.getDialect(), new byte[64]) : null;
+        create.setDigest(digest);
+        doAnswer(invocation -> {
+            final ServerMessageBlock2Request<?> head = invocation.getArgument(0);
+            head.encode(new byte[4096], 0);
+            for (ServerMessageBlock2Request<?> part = head; part != null; part = part.getNext()) {
+                assertSame(digest, part.getDigest());
+                assertSame(digest, part.getResponse().getDigest());
+                if (part == create) {
+                    create.getResponse().getFileId()[0] = 42;
+                } else if (sends == 3) {
+                    assertArrayEquals(create.getResponse().getFileId(), (byte[]) getField(part, "fileId"));
+                }
+                part.getResponse().received();
+            }
+            return null;
+        }).when(peer).doSend(any(Request.class));
+
+        peer.sendrecv(create, null, Set.of());
+        verify(peer, times(sends)).doSend(any(Request.class));
+        assertTrue(close.getResponse().isReceived());
     }
 
     @ParameterizedTest(name = "end of stream={0}")
