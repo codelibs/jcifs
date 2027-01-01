@@ -25,8 +25,6 @@ import java.util.UUID;
 
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.impl.SmbFile;
-import org.codelibs.jcifs.smb.it.env.RequiresBackend;
-import org.codelibs.jcifs.smb.it.env.SmbBackend;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -126,7 +124,6 @@ class ResolveIT extends AbstractSmbIT {
 
     // the Samba fixture has no alternate data streams
     @Test
-    @RequiresBackend(SmbBackend.WINDOWS)
     @DisplayName("a child name with a colon names a stream of that file")
     void childNameWithAColonNamesAStream() throws Exception {
         final CIFSContext context = server().context();
