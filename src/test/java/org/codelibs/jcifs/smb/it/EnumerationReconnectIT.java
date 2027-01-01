@@ -132,6 +132,8 @@ class EnumerationReconnectIT extends AbstractSmbIT {
             final CloseableIterator<SmbResource> abandoned = first.children();
             abandoned.next().close();
             relay.dropConnections();
+            // the client notices on its reader thread; a request sent while it does fails instead of connecting again
+            Thread.sleep(500);
 
             int seen = 0;
             try (CloseableIterator<SmbResource> it = second.children()) {
