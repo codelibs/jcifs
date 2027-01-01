@@ -16,8 +16,10 @@
 package org.codelibs.jcifs.smb.it;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -28,11 +30,14 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import org.codelibs.jcifs.smb.ACE;
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.config.PropertyConfiguration;
 import org.codelibs.jcifs.smb.context.BaseContext;
 import org.codelibs.jcifs.smb.impl.NtlmPasswordAuthenticator;
+import org.codelibs.jcifs.smb.impl.SmbAuthException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
+import org.codelibs.jcifs.smb.it.env.SmbServerResolver;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -54,6 +59,8 @@ class SharedContextIT extends AbstractSmbIT {
     private static final int FILES = 16;
     private static final int THREADS = 8;
     private static final int ROUNDS = 25;
+
+    private static final int REFUSED_LOGONS = 3;
 
     private SmbFile workDir;
 
@@ -108,6 +115,68 @@ class SharedContextIT extends AbstractSmbIT {
             executor.shutdownNow();
             shared.close();
         }
+    }
+
+    @Test
+    @DisplayName("ACL lookups from two accounts and refused logons do not disturb each other on one context")
+    void accountsAndRefusedLogonsShareAContext() throws Exception {
+        this.workDir = createWorkDir(server().context(), server().share());
+        final String url = writeFile(this.workDir, "acl.txt", contentsFor(0)).getURL().toExternalForm();
+
+        final BaseContext shared = new BaseContext(new PropertyConfiguration(server().defaultProperties()));
+        final String domain = server().domain() == null ? "" : server().domain();
+        final List<NtlmPasswordAuthenticator> accounts =
+                List.of(new NtlmPasswordAuthenticator(domain, server().user(), server().password()),
+                        new NtlmPasswordAuthenticator(domain, SmbServerResolver.secondaryUser(), server().password()));
+        final ExecutorService executor = Executors.newFixedThreadPool(THREADS);
+        try {
+            final List<List<String>> expected = new ArrayList<>();
+            for (final NtlmPasswordAuthenticator account : accounts) {
+                expected.add(describe(url, shared.withCredentials(account)));
+            }
+            final List<Future<?>> workers = new ArrayList<>();
+            for (int t = 0; t < THREADS; t++) {
+                final int worker = t;
+                workers.add(executor.submit(() -> {
+                    for (int round = 0; round < ROUNDS; round++) {
+                        // only a few: a Windows server locks an account out after ten bad passwords
+                        if (worker == 0 && round < REFUSED_LOGONS) {
+                            final CIFSContext refused =
+                                    shared.withCredentials(new NtlmPasswordAuthenticator(domain, server().user(), "not the password"));
+                            try (SmbFile file = new SmbFile(url, refused)) {
+                                assertThrows(SmbAuthException.class, file::length);
+                            }
+                        } else {
+                            final int account = (worker + round) % accounts.size();
+                            assertEquals(expected.get(account), describe(url, shared.withCredentials(accounts.get(account))));
+                        }
+                    }
+                    return null;
+                }));
+            }
+            for (final Future<?> worker : workers) {
+                worker.get(2, TimeUnit.MINUTES);
+            }
+        } finally {
+            executor.shutdownNow();
+            shared.close();
+        }
+    }
+
+    /** What a crawler asks about a file, with its ACL resolved to names. */
+    private static List<String> describe(final String url, final CIFSContext context) throws IOException {
+        final List<String> found = new ArrayList<>();
+        try (SmbFile file = new SmbFile(url, context)) {
+            found.add("length " + file.length());
+            found.add("owner " + file.getOwnerUser().toDisplayString());
+            for (final ACE ace : file.getSecurity(true)) {
+                found.add(ace.getSID().toDisplayString() + " " + ace.getAccessMask());
+            }
+            try (InputStream in = file.getInputStream()) {
+                found.add(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }
+        return found;
     }
 
     private static String contentsFor(final int index) {

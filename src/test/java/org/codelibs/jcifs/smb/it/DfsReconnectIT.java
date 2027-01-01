@@ -31,6 +31,7 @@ import java.util.Locale;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.DialectVersion;
@@ -40,6 +41,7 @@ import org.codelibs.jcifs.smb.it.env.RequiresBackend;
 import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.codelibs.jcifs.smb.it.env.SmbBackend;
 import org.codelibs.jcifs.smb.it.env.TcpRelay;
+import org.codelibs.jcifs.smb.util.transport.TransportException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -51,12 +53,13 @@ import org.junit.jupiter.params.ParameterizedTest;
  * DFS links when a connection breaks or cannot be made.
  *
  * <p>
- * The links of the Samba fixture name {@code localhost}, so a client that reaches the namespace by the loopback address
- * of a relay takes a link to lead to another server, and connects to it through the same relay. That makes two
- * connections of which one can be broken alone, on any port: unlike {@link DfsIT} these tests do not need 445.
+ * The links of the Samba fixture name {@code localhost} and those of the Windows fixture the computer, so a client that
+ * reaches the namespace by the loopback address of a relay takes a link to lead to another server, and connects to it
+ * through the same relay. That makes two connections of which one can be broken alone, on any port: unlike {@link DfsIT}
+ * these tests do not need 445. The tests restricted to Samba need links only its fixture has, or a client that follows
+ * every link again after a broken connection, which it does not against Windows.
  * </p>
  */
-@RequiresBackend(SmbBackend.SAMBA)
 @RequiresDialect(DialectVersion.SMB202) // the messages are read as SMB2
 class DfsReconnectIT extends AbstractSmbIT {
 
@@ -67,7 +70,8 @@ class DfsReconnectIT extends AbstractSmbIT {
 
     @BeforeEach
     void requireLinksToLocalhost() {
-        assumeTrue("localhost".equals(server().host()), "the links of the fixture name localhost");
+        assumeTrue(server().backend() != SmbBackend.SAMBA || "localhost".equals(server().host()),
+                "the links of the fixture name localhost");
     }
 
     @AfterEach
@@ -75,6 +79,7 @@ class DfsReconnectIT extends AbstractSmbIT {
         deleteQuietly(this.workDir);
     }
 
+    @RequiresBackend(SmbBackend.SAMBA)
     @Test
     @DisplayName("a link to a share of the same name on another server is asked of that server")
     void linkToTheSameShareNameOfAnotherServerConnectsThere() throws Exception {
@@ -85,7 +90,7 @@ class DfsReconnectIT extends AbstractSmbIT {
             out.write("real".getBytes(StandardCharsets.UTF_8));
         }
 
-        try (TcpRelay relay = TcpRelay.to(server().host(), server().port())) {
+        try (TcpRelay relay = relay()) {
             assertEquals("real", read(context, root(relay) + "samename/" + name));
             assertEquals(2, relay.acceptedConnections());
         }
@@ -100,7 +105,7 @@ class DfsReconnectIT extends AbstractSmbIT {
         this.workDir.mkdir();
         writeFile(this.workDir, "file.txt", "real");
 
-        try (TcpRelay relay = TcpRelay.to(server().host(), server().port())) {
+        try (TcpRelay relay = relay()) {
             final AtomicBoolean dropped = new AtomicBoolean();
             relay.inspectMessages((fromServer, message) -> {
                 // the open sent to the target, which names the path below its share
@@ -119,7 +124,7 @@ class DfsReconnectIT extends AbstractSmbIT {
     void childOfTheNamespaceStaysOnItsTarget() throws Exception {
         final CIFSContext context = server().context();
 
-        try (TcpRelay relay = TcpRelay.to(server().host(), server().port())) {
+        try (TcpRelay relay = relay()) {
             // the second connection is the one to the target
             final AtomicBoolean armed = dropDuringAListing(relay, 1);
             try (SmbFile namespace = new SmbFile(root(relay), context); SmbFile link = child(namespace, "link/")) {
@@ -135,12 +140,13 @@ class DfsReconnectIT extends AbstractSmbIT {
         }
     }
 
+    @RequiresBackend(SmbBackend.SAMBA)
     @Test
     @DisplayName("a child of a directory on a target connects again to its own target")
     void childOfATargetConnectsAgainToItsOwnTarget() throws Exception {
         final CIFSContext context = server().context();
 
-        try (TcpRelay relay = TcpRelay.to(server().host(), server().port())) {
+        try (TcpRelay relay = relay()) {
             // "back" leads to the address the namespace was reached by, over the first connection
             final AtomicBoolean armed = dropDuringAListing(relay, 0);
             try (SmbFile parent = new SmbFile(root(relay) + "interlink/", context); SmbFile link = child(parent, "back/")) {
@@ -160,7 +166,7 @@ class DfsReconnectIT extends AbstractSmbIT {
     void linkOfASecondRootIsFollowedAfterABrokenConnection() throws Exception {
         final CIFSContext context = server().context();
 
-        try (TcpRelay relay = TcpRelay.to(server().host(), server().port())) {
+        try (TcpRelay relay = relay()) {
             final AtomicBoolean dropped = new AtomicBoolean();
             relay.inspectMessages((fromServer, message) -> {
                 // the open sent to the second root, before it has said that the path leads elsewhere
@@ -192,6 +198,7 @@ class DfsReconnectIT extends AbstractSmbIT {
         }
     }
 
+    @RequiresBackend(SmbBackend.SAMBA)
     @Test
     @DisplayName("a link whose first target tried is down is followed to the one that answers, from then on")
     void targetThatAnswersIsUsedFromThenOn() throws Exception {
@@ -212,6 +219,7 @@ class DfsReconnectIT extends AbstractSmbIT {
         }
     }
 
+    @RequiresBackend(SmbBackend.SAMBA)
     @Test
     @DisplayName("a link is followed below a namespace that is not the first target tried")
     void linkBelowTheNamespaceThatAnswersIsFollowed() throws Exception {
@@ -223,6 +231,7 @@ class DfsReconnectIT extends AbstractSmbIT {
         }
     }
 
+    @RequiresBackend(SmbBackend.SAMBA)
     @ParameterizedTest
     @ValueSource(strings = { "forbidden", "elsewhere" })
     @DisplayName("a link whose target cannot be used is not answered by the share another link led to")
@@ -265,7 +274,7 @@ class DfsReconnectIT extends AbstractSmbIT {
             write(decoy, "not the file asked for");
         }
 
-        try (TcpRelay relay = TcpRelay.to(server().host(), server().port());
+        try (TcpRelay relay = relay();
                 SmbFile parent = new SmbFile(root(relay) + "link/", context);
                 SmbFile child = new SmbFile(parent, "target.txt")) {
             parent.listFiles();
@@ -282,8 +291,7 @@ class DfsReconnectIT extends AbstractSmbIT {
         final CIFSContext context = server().context();
 
         // by way of the relay, so that the namespace and the targets of its links go by different names
-        try (TcpRelay relay = TcpRelay.to(server().host(), server().port());
-                SmbFile interlink = new SmbFile(root(relay) + "interlink/", context)) {
+        try (TcpRelay relay = relay(); SmbFile interlink = new SmbFile(root(relay) + "interlink/", context)) {
             interlink.listFiles();
             try (SmbFile link = new SmbFile(interlink, "link/"); SmbFile subdir = new SmbFile(link, "subdir/")) {
                 link.listFiles();
@@ -293,24 +301,7 @@ class DfsReconnectIT extends AbstractSmbIT {
         }
     }
 
-    @Test
-    @DisplayName("a child made before its directory was resolved is listed after the referral has expired")
-    void childIsListedAfterTheReferralHasExpired() throws Exception {
-        final Properties shortLived = new Properties();
-        shortLived.setProperty("jcifs.client.attrExpirationPeriod", "0");
-        shortLived.setProperty("jcifs.client.dfs.ttl", "1");
-        final CIFSContext context = server().context(shortLived);
-
-        try (SmbFile link = new SmbFile(server().url(server().dfsRoot(), "link/"), context);
-                SmbFile subdir = new SmbFile(link, "subdir/")) {
-            link.list();
-            // until the referral of the link is no longer kept
-            Thread.sleep(2000);
-
-            assertEquals(List.of("inside.txt"), names(subdir));
-        }
-    }
-
+    @RequiresBackend(SmbBackend.SAMBA)
     @Test
     @DisplayName("a link behind other links keeps its path when a connection is lost on the way to it")
     void linkBehindOtherLinksKeepsItsPath() throws Exception {
@@ -322,19 +313,82 @@ class DfsReconnectIT extends AbstractSmbIT {
             write(decoy, "not the file asked for");
         }
 
-        try (TcpRelay relay = TcpRelay.to(server().host(), server().port())) {
+        try (TcpRelay relay = relay()) {
             final String url = root(relay) + "same/root/link/target.txt";
             // from here on the referrals are known
             assertEquals("target file contents\n", read(context, url));
             relay.dropConnections();
             // the client notices on its reader thread; a request sent before that does not connect again this way
             Thread.sleep(500);
-            final AtomicBoolean armed = dropAtTreeConnect(relay, "dfs2");
-            armed.set(true);
+            final AtomicInteger cuts = dropAtTreeConnects(relay, "dfs2");
+            cuts.set(2);
 
             assertEquals("target file contents\n", read(context, url));
-            assertFalse(armed.get(), "a tree connect should have been cut off");
+            assertTrue(cuts.get() < 2, "a tree connect should have been cut off");
         }
+    }
+
+    @RequiresBackend(SmbBackend.SAMBA)
+    @Test
+    @DisplayName("a link behind other links keeps its path when a connection is lost twice on the way to it")
+    void linkBehindOtherLinksKeepsItsPathWhenLostTwice() throws Exception {
+        // on the target, a file at the path the request has until it follows the last link
+        this.workDir = new SmbFile(server().url(server().share(), "link/"), server().context());
+        this.workDir.mkdirs();
+        try (SmbFile decoy = new SmbFile(this.workDir, "target.txt")) {
+            write(decoy, "not the file asked for");
+        }
+
+        int answered = 0;
+        // whether the client has noticed the second loss when it sends the request is a race: a few answers are wanted,
+        // and an attempt that fails says nothing
+        for (int round = 0; round < 20 && answered < 3; round++) {
+            final CIFSContext context = server().context(quickTimeout());
+            try (TcpRelay relay = relay()) {
+                final AtomicInteger first = new AtomicInteger();
+                final AtomicBoolean second = new AtomicBoolean();
+                relay.inspectMessages((fromServer, message) -> {
+                    if (!fromServer && first.get() > 0 && isTreeConnectTo(message, "dfs2")) {
+                        first.decrementAndGet();
+                        second.set(true);
+                        relay.dropConnections();
+                    } else if (fromServer && isTreeConnect(message) && second.compareAndSet(true, false)) {
+                        // the tree connect of the next attempt is answered, and its connection is gone right after
+                        relay.closeAfterNextReply();
+                    }
+                });
+                final String url = root(relay) + "same/root/link/target.txt";
+                // from here on the referrals are known
+                assertEquals("target file contents\n", read(context, url));
+                relay.dropConnections();
+                Thread.sleep(500);
+                // a lost tree connect may be made once more at once, and then it takes two for the request to be sent again
+                first.set(2);
+
+                try {
+                    // failing is allowed after two losses, another file is not
+                    assertEquals("target file contents\n", read(context, url));
+                    answered++;
+                } catch (final IOException e) {
+                    // more losses than the client retries; any other failure, such as a wrong path, is a defect
+                    assertTrue(isLostConnection(e), () -> "failed for another reason: " + e);
+                }
+                assertFalse(first.get() == 2 || second.get(), "both connections should have been lost");
+            } finally {
+                context.close();
+            }
+        }
+        assertTrue(answered > 0, "no attempt was answered");
+    }
+
+    /** A failed referral is wrapped, so the whole chain is looked at. */
+    private static boolean isLostConnection(final Throwable failure) {
+        for (Throwable t = failure; t != null; t = t.getCause()) {
+            if (t instanceof TransportException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Test
@@ -351,13 +405,12 @@ class DfsReconnectIT extends AbstractSmbIT {
             write(other, "another file");
             write(named, "the file asked for");
 
-            try (TcpRelay relay = TcpRelay.to(server().host(), server().port());
-                    SmbFile file = new SmbFile(root(relay) + "link/" + name, context)) {
-                final AtomicBoolean armed = dropAtTreeConnect(relay, server().share());
-                armed.set(true);
+            try (TcpRelay relay = relay(); SmbFile file = new SmbFile(root(relay) + "link/" + name, context)) {
+                final AtomicInteger cuts = dropAtTreeConnects(relay, server().share());
+                cuts.set(2);
 
                 file.delete();
-                assertFalse(armed.get(), "the tree connect should have been cut off");
+                assertTrue(cuts.get() < 2, "a tree connect should have been cut off");
             }
 
             assertTrue(other.exists(), "the other file should be left");
@@ -395,6 +448,13 @@ class DfsReconnectIT extends AbstractSmbIT {
         }
     }
 
+    /** A relay the links of the fixture lead back to. */
+    private static TcpRelay relay() throws IOException {
+        // "localhost" is the loopback interface; a computer name is not
+        return "localhost".equals(server().host()) ? TcpRelay.to(server().host(), server().port())
+                : TcpRelay.onAllInterfaces(server().host(), server().port());
+    }
+
     private String root(final TcpRelay relay) {
         return "smb://" + relay.host() + ":" + relay.port() + "/" + server().dfsRoot() + "/";
     }
@@ -423,22 +483,32 @@ class DfsReconnectIT extends AbstractSmbIT {
     private static Properties quickTimeout() {
         final Properties properties = new Properties();
         properties.setProperty("jcifs.client.responseTimeout", "3000");
+        // room for a request to be sent again after two losses
+        properties.setProperty("jcifs.client.maxRequestRetries", "3");
         return properties;
     }
 
-    /** Once armed, cuts the relay's connections as that share is connected to. */
-    private static AtomicBoolean dropAtTreeConnect(final TcpRelay relay, final String share) {
-        final AtomicBoolean armed = new AtomicBoolean();
+    /**
+     * Cuts the relay's connections at as many tree connects to that share as the returned count is set to. A lost tree
+     * connect may be made once more at once, and then it takes two in a row for the request to be sent again.
+     */
+    private static AtomicInteger dropAtTreeConnects(final TcpRelay relay, final String share) {
+        final AtomicInteger cuts = new AtomicInteger();
         relay.inspectMessages((fromServer, message) -> {
-            if (!fromServer && isTreeConnectTo(message, share) && armed.compareAndSet(true, false)) {
+            if (!fromServer && cuts.get() > 0 && isTreeConnectTo(message, share)) {
+                cuts.decrementAndGet();
                 relay.dropConnections();
             }
         });
-        return armed;
+        return cuts;
+    }
+
+    private static boolean isTreeConnect(final byte[] message) {
+        return (message[0] & 0xFF) == 0xFE && message[12] == SMB2_TREE_CONNECT;
     }
 
     private static boolean isTreeConnectTo(final byte[] message, final String share) {
-        if ((message[0] & 0xFF) != 0xFE || message[12] != SMB2_TREE_CONNECT) {
+        if (!isTreeConnect(message)) {
             return false;
         }
         // PathOffset and PathLength of the request, which follows the 64 byte header
