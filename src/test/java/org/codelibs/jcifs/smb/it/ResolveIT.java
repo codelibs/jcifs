@@ -122,7 +122,6 @@ class ResolveIT extends AbstractSmbIT {
         }
     }
 
-    // the Samba fixture has no alternate data streams
     @Test
     @DisplayName("a child name with a colon names a stream of that file")
     void childNameWithAColonNamesAStream() throws Exception {

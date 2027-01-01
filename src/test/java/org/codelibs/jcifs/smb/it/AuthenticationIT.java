@@ -24,7 +24,6 @@ import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.impl.SmbAuthException;
 import org.codelibs.jcifs.smb.impl.SmbException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
-import org.codelibs.jcifs.smb.it.env.RequiresBackend;
 import org.codelibs.jcifs.smb.it.env.SmbBackend;
 import org.codelibs.jcifs.smb.it.env.SmbServerResolver;
 import org.junit.jupiter.api.DisplayName;
@@ -77,18 +76,18 @@ class AuthenticationIT extends AbstractSmbIT {
     }
 
     @Test
-    @RequiresBackend(SmbBackend.WINDOWS)
     @DisplayName("a share the account cannot read still reports that it exists")
     void inaccessibleShareStillReportsThatItExists() throws Exception {
         // Measured against Windows Server 2025 with the share ACL and the NTFS ACL
         // both granting only the other account. Windows accepts the tree connect
         // anyway and refuses at open. exists() on a share root can only report
         // whether the tree connect succeeded, so it answers true - and the share
-        // does exist. The Samba counterpart is
-        // SmbFileIT.ConnectionAndAuthenticationTests.testAccessDeniedToPrivateShare,
-        // where the tree connect itself is refused.
+        // does exist. Samba refuses the tree connect of a share with "valid users"
+        // instead, so there the share is one whose directory the account may enter
+        // and may not list.
         final CIFSContext context = server().context();
-        try (SmbFile share = new SmbFile(server().url("testuser2private"), context)) {
+        final String name = server().backend() == SmbBackend.SAMBA ? "listdenied" : "testuser2private";
+        try (SmbFile share = new SmbFile(server().url(name), context)) {
             assertTrue(share.exists(), "the share is present on the server");
             assertThrows(SmbException.class, share::listFiles, "but testuser1 must not be able to read it");
         }
