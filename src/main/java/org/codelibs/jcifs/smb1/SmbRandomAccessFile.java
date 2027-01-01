@@ -133,7 +133,7 @@ public class SmbRandomAccessFile implements DataOutput, DataInput {
 
         // ensure file is open
         if (!file.isOpen()) {
-            file.open(openFlags, 0, SmbFile.ATTR_NORMAL, options);
+            file.open(openFlags, access, SmbFile.ATTR_NORMAL, options);
         }
 
         int r, n;
@@ -199,7 +199,7 @@ public class SmbRandomAccessFile implements DataOutput, DataInput {
 
         // ensure file is open
         if (!file.isOpen()) {
-            file.open(openFlags, 0, SmbFile.ATTR_NORMAL, options);
+            file.open(openFlags, access, SmbFile.ATTR_NORMAL, options);
         }
 
         int w;
@@ -251,7 +251,7 @@ public class SmbRandomAccessFile implements DataOutput, DataInput {
     public void setLength(final long newLength) throws SmbException {
         // ensure file is open
         if (!file.isOpen()) {
-            file.open(openFlags, 0, SmbFile.ATTR_NORMAL, options);
+            file.open(openFlags, access, SmbFile.ATTR_NORMAL, options);
         }
         final SmbComWriteResponse rsp = new SmbComWriteResponse();
         file.send(new SmbComWrite(file.fid, (int) (newLength & 0xFFFFFFFFL), 0, tmp, 0, 0), rsp);
