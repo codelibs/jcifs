@@ -33,6 +33,8 @@ import org.codelibs.jcifs.smb.impl.SmbEndOfFileException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.impl.SmbRandomAccessFile;
 import org.codelibs.jcifs.smb.it.env.DialectMatrix;
+import org.codelibs.jcifs.smb.it.env.RequiresBackend;
+import org.codelibs.jcifs.smb.it.env.SmbBackend;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
@@ -230,6 +232,7 @@ class RandomAccessFileIT extends AbstractSmbIT {
     }
 
     @Test
+    @RequiresBackend(SmbBackend.SAMBA) // NTFS fills the 4 GiB with zeros before such a write: 25 s and more
     @DisplayName("data beyond 4 GiB is written and read back")
     void offsetsBeyondFourGibibytes() throws Exception {
         final CIFSContext context = server().context();
@@ -253,6 +256,9 @@ class RandomAccessFileIT extends AbstractSmbIT {
 
         try (SmbFile reopened = new SmbFile(this.workDir, "large.bin")) {
             assertEquals(offset + data.length, reopened.length());
+            final SmbFile[] listed = this.workDir.listFiles();
+            assertEquals(1, listed.length);
+            assertEquals(offset + data.length, listed[0].length(), "the size a directory listing carries");
             try (InputStream in = reopened.getInputStream()) {
                 in.skipNBytes(offset);
                 assertArrayEquals(data, in.readAllBytes());
