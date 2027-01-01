@@ -161,7 +161,6 @@ class SymlinkIT extends AbstractSmbIT {
     }
 
     private SmbFile reporting(final String name) throws Exception {
-        assumeLinksAreReported();
         return new SmbFile(server().url(server().symlinkShare(), name), server().context());
     }
 
@@ -178,6 +177,7 @@ class SymlinkIT extends AbstractSmbIT {
     @Test
     @DisplayName("a link reports its target rather than resolving it")
     void linkReportsItsTarget() throws Exception {
+        assumeLinksAreReported();
         try (SmbFile link = reporting("link-to-file")) {
             final SmbSymlinkException e = assertThrows(SmbSymlinkException.class, link::exists);
             assertEquals("target.txt", e.getSubstituteName());
@@ -191,6 +191,7 @@ class SymlinkIT extends AbstractSmbIT {
     @Test
     @DisplayName("reading a link fails the same way as looking at it")
     void readingALinkReportsTheTargetToo() throws Exception {
+        assumeLinksAreReported();
         try (SmbFile link = reporting("link-to-file")) {
             final SmbSymlinkException e = assertThrows(SmbSymlinkException.class, link::getInputStream);
             assertEquals("target.txt", e.getSubstituteName());
@@ -201,6 +202,7 @@ class SymlinkIT extends AbstractSmbIT {
     @Test
     @DisplayName("a link to a directory is reported, not listed through")
     void linkToDirectoryIsReported() throws Exception {
+        assumeLinksAreReported();
         try (SmbFile link = reporting("link-to-dir/")) {
             final SmbSymlinkException e = assertThrows(SmbSymlinkException.class, link::list);
             assertEquals("subdir", e.getSubstituteName());
@@ -212,6 +214,7 @@ class SymlinkIT extends AbstractSmbIT {
     @Test
     @DisplayName("a path through a link names the tail the server did not consume")
     void pathThroughALinkReportsTheUnconsumedTail() throws Exception {
+        assumeLinksAreReported();
         try (SmbFile file = reporting("link-to-dir/inside.txt")) {
             final SmbSymlinkException e = assertThrows(SmbSymlinkException.class, file::exists);
             assertEquals("subdir", e.getSubstituteName(), "the target is the link's, not the whole path's");
@@ -225,6 +228,7 @@ class SymlinkIT extends AbstractSmbIT {
     @Test
     @DisplayName("a deeper path through a link reports a correspondingly longer tail")
     void deeperPathThroughALinkReportsALongerTail() throws Exception {
+        assumeLinksAreReported();
         try (SmbFile file = reporting("link-to-dir/deeper/still.txt")) {
             final SmbSymlinkException e = assertThrows(SmbSymlinkException.class, file::exists);
             assertEquals("subdir", e.getSubstituteName());
@@ -236,6 +240,7 @@ class SymlinkIT extends AbstractSmbIT {
     @Test
     @DisplayName("a broken link is reported with its target rather than as missing")
     void brokenLinkIsReportedWithItsTarget() throws Exception {
+        assumeLinksAreReported();
         try (SmbFile link = reporting("link-broken")) {
             final SmbSymlinkException e = assertThrows(SmbSymlinkException.class, link::exists);
             assertEquals("missing.txt", e.getSubstituteName(), "the server names the target even though it does not exist");
@@ -247,6 +252,7 @@ class SymlinkIT extends AbstractSmbIT {
     @Test
     @DisplayName("a target outside the share is reported as absolute")
     void targetOutsideTheShareIsAbsolute() throws Exception {
+        assumeLinksAreReported();
         try (SmbFile link = reporting("link-outside")) {
             final SmbSymlinkException e = assertThrows(SmbSymlinkException.class, link::exists);
             assertFalse(e.isRelative(), "an absolute target is in the server's own namespace and cannot be resolved against this share: "
@@ -261,7 +267,6 @@ class SymlinkIT extends AbstractSmbIT {
     // importantly - what does not.
 
     private SmbFile followingLinks(final String name) throws Exception {
-        assumeLinksAreReported();
         final Properties props = new Properties();
         props.setProperty("jcifs.client.followSymlinks", "true");
         return new SmbFile(server().url(server().symlinkShare(), name), server().context(props));
@@ -271,6 +276,7 @@ class SymlinkIT extends AbstractSmbIT {
     @Test
     @DisplayName("with following on, a link reads as the file it points at")
     void followingResolvesALink() throws Exception {
+        assumeLinksAreReported();
         try (SmbFile link = followingLinks("link-to-file")) {
             assertTrue(link.exists());
             assertEquals(TARGET_CONTENTS, read(link));
@@ -281,6 +287,7 @@ class SymlinkIT extends AbstractSmbIT {
     @Test
     @DisplayName("with following on, a path through a link directory reaches the file")
     void followingResolvesAPathThroughALinkDirectory() throws Exception {
+        assumeLinksAreReported();
         try (SmbFile file = followingLinks("link-to-dir/inside.txt")) {
             assertTrue(file.exists());
             assertEquals("inside subdir\n", read(file));
@@ -291,6 +298,7 @@ class SymlinkIT extends AbstractSmbIT {
     @Test
     @DisplayName("with following on, a link to a directory can be listed through")
     void followingListsThroughALinkToADirectory() throws Exception {
+        assumeLinksAreReported();
         try (SmbFile dir = followingLinks("link-to-dir/")) {
             assertTrue(dir.isDirectory());
             assertEquals(1, dir.list().length);
@@ -309,6 +317,7 @@ class SymlinkIT extends AbstractSmbIT {
     @Test
     @DisplayName("following still refuses a target outside the share")
     void followingStillRefusesAnAbsoluteTarget() throws Exception {
+        assumeLinksAreReported();
         try (SmbFile link = followingLinks("link-outside")) {
             final SmbSymlinkException e = assertThrows(SmbSymlinkException.class, link::exists);
             assertFalse(e.isRelative(), "an absolute target is reported, not followed: " + e.getSubstituteName());

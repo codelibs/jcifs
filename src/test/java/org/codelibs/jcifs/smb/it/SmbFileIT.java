@@ -21,7 +21,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -39,7 +38,6 @@ import org.codelibs.jcifs.smb.impl.SmbException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.impl.SmbRandomAccessFile;
 import org.codelibs.jcifs.smb.it.env.RequiresBackend;
-import org.codelibs.jcifs.smb.it.env.SmbServerResolver;
 import org.codelibs.jcifs.smb.it.env.SmbBackend;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Nested;
@@ -745,7 +743,6 @@ class SmbFileIT extends AbstractSmbIT {
 
         @Test
         void testSetCreateTimeAndLastAccessTime() throws Exception {
-            assumeFalse(SmbServerResolver.sambaOlderThan(22), "Samba 4.15 does not keep a creation time that a client sets");
             final CIFSContext context = createContext(TESTUSER1, password());
             final SmbFile file = new SmbFile(createSmbUrl("users", "settimes.txt"), context);
 
