@@ -1926,11 +1926,22 @@ public class SmbFile extends URLConnection implements SmbConstants {
         }
     }
 
+    /** The address the services of the server being listed are called on, with the port of the URL. */
+    private String getAddressForRpc() throws UnknownHostException {
+        final String address = getAddress().getHostAddress();
+        final int port = url.getPort();
+        // a binding has no way to hold an IPv6 address together with a port
+        if (dfsReferral == null && port > 0 && port != DEFAULT_PORT && address.indexOf(':') < 0) {
+            return address + ":" + port;
+        }
+        return address;
+    }
+
     FileEntry[] doDfsRootEnum() throws IOException {
         MsrpcDfsRootEnum rpc;
         final FileEntry[] entries;
 
-        DcerpcHandle handle = DcerpcHandle.getHandle("ncacn_np:" + getAddress().getHostAddress() + "[\\PIPE\\netdfs]", auth);
+        DcerpcHandle handle = DcerpcHandle.getHandle("ncacn_np:" + getAddressForRpc() + "[\\PIPE\\netdfs]", auth);
         try {
             rpc = new MsrpcDfsRootEnum(getServer());
             handle.sendrecv(rpc);
@@ -1962,7 +1973,7 @@ public class SmbFile extends URLConnection implements SmbConstants {
          * IP rather than just url.getHost() like we were using prior to 1.2.16.
          */
 
-        handle = DcerpcHandle.getHandle("ncacn_np:" + getAddress().getHostAddress() + "[\\PIPE\\srvsvc]", auth);
+        handle = DcerpcHandle.getHandle("ncacn_np:" + getAddressForRpc() + "[\\PIPE\\srvsvc]", auth);
 
         try {
             handle.sendrecv(rpc);
