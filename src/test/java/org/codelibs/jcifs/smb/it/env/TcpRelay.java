@@ -46,8 +46,9 @@ import org.slf4j.LoggerFactory;
  * </p>
  *
  * <p>
- * It listens on the loopback interface only, on a port the operating system
- * picks, so it never collides with the SMB port the backends use.
+ * It listens on the loopback interface only, unless asked otherwise, on a port
+ * the operating system picks, so it never collides with the SMB port the
+ * backends use.
  * </p>
  */
 public final class TcpRelay implements AutoCloseable {
@@ -90,10 +91,10 @@ public final class TcpRelay implements AutoCloseable {
     /** Sees, and may alter, each message of connections accepted while it is set. */
     private volatile BiConsumer<Boolean, byte[]> inspector;
 
-    private TcpRelay(final String targetHost, final int targetPort) throws IOException {
+    private TcpRelay(final String targetHost, final int targetPort, final boolean allInterfaces) throws IOException {
         this.targetHost = targetHost;
         this.targetPort = targetPort;
-        this.listener = new ServerSocket(0, 0, InetAddress.getLoopbackAddress());
+        this.listener = allInterfaces ? new ServerSocket(0) : new ServerSocket(0, 0, InetAddress.getLoopbackAddress());
     }
 
     /**
@@ -105,7 +106,23 @@ public final class TcpRelay implements AutoCloseable {
      * @throws IOException if the listening socket cannot be opened
      */
     public static TcpRelay to(final String host, final int port) throws IOException {
-        final TcpRelay relay = new TcpRelay(host, port);
+        return start(new TcpRelay(host, port, false));
+    }
+
+    /**
+     * Like {@link #to(String, int)}, but also reachable by the machine's own name, for a client that is led there by a
+     * DFS link naming it.
+     *
+     * @param host the server to forward to
+     * @param port the port to forward to
+     * @return the running relay, which the caller closes
+     * @throws IOException if the listening socket cannot be opened
+     */
+    public static TcpRelay onAllInterfaces(final String host, final int port) throws IOException {
+        return start(new TcpRelay(host, port, true));
+    }
+
+    private static TcpRelay start(final TcpRelay relay) {
         final Thread accepting = new Thread(relay::acceptLoop, "smb-it-relay-accept");
         accepting.setDaemon(true);
         accepting.start();
@@ -123,7 +140,8 @@ public final class TcpRelay implements AutoCloseable {
      * @return the address, bracketed if it is an IPv6 one
      */
     public String host() {
-        final String address = this.listener.getInetAddress().getHostAddress();
+        final InetAddress bound = this.listener.getInetAddress();
+        final String address = (bound.isAnyLocalAddress() ? InetAddress.getLoopbackAddress() : bound).getHostAddress();
         return address.indexOf(':') >= 0 ? "[" + address + "]" : address;
     }
 
