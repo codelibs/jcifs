@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -36,6 +37,7 @@ import org.codelibs.jcifs.smb.impl.SmbException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.it.env.RequiresDfs;
 import org.codelibs.jcifs.smb.it.env.RequiresDialect;
+import org.codelibs.jcifs.smb.it.env.SmbServerResolver;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -305,6 +307,7 @@ class DfsIT extends AbstractSmbIT {
     @RequiresDialect(DialectVersion.SMB202) // an SMB1 server does not report a link to the client
     @DisplayName("a symbolic link behind a link is followed")
     void symbolicLinkBehindALinkIsFollowed() throws Exception {
+        assumeFalse(SmbServerResolver.sambaOlderThan(22), "Samba reports symbolic links to the client only from 4.22 on");
         final Properties props = new Properties();
         props.setProperty("jcifs.client.followSymlinks", "true");
 
