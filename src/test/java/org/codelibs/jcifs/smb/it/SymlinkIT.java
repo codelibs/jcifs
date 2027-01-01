@@ -32,9 +32,10 @@ import org.codelibs.jcifs.smb.it.env.RequiresBackend;
 import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.codelibs.jcifs.smb.it.env.SmbBackend;
 import org.codelibs.jcifs.smb.it.env.SmbServerResolver;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * Symlinks inside and across a share boundary.
@@ -121,24 +122,23 @@ class SymlinkIT extends AbstractSmbIT {
 
     // ----------------------------------------------------------- Windows --
 
-    @Test
+    /*
+     * The links of the plain share are made from full paths. Such a target names a place on the server's own disks, so
+     * the client cannot follow it, asked to or not.
+     */
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({ "link-to-file, target.txt", "link-to-dir/, subdir" })
     @RequiresBackend(SmbBackend.WINDOWS)
-    @Disabled("#75: the client does not resolve reparse points. Windows returns STATUS_STOPPED_ON_SYMLINK "
-            + "with the target in the error data; enable once jcifs follows it.")
-    @DisplayName("reading through a link inside the share returns the target's contents")
-    void windowsResolvesLinkInsideShare() throws Exception {
-        try (SmbFile link = shared("link-to-file")) {
-            assertEquals(TARGET_CONTENTS, read(link));
-        }
-    }
+    @RequiresDialect(DialectVersion.SMB202)
+    @DisplayName("a link made from a full path is reported with its target, not followed")
+    void windowsReportsALinkMadeFromAFullPath(final String name, final String target) throws Exception {
+        final Properties props = new Properties();
+        props.setProperty("jcifs.client.followSymlinks", "true");
 
-    @Test
-    @RequiresBackend(SmbBackend.WINDOWS)
-    @Disabled("#75: the client does not resolve reparse points. See windowsResolvesLinkInsideShare.")
-    @DisplayName("a link to a directory can be listed through")
-    void windowsResolvesLinkToDirectory() throws Exception {
-        try (SmbFile link = new SmbFile(server().url(server().share(), "link-to-dir/"), server().context())) {
-            assertTrue(link.isDirectory());
+        try (SmbFile link = new SmbFile(server().url(server().share(), name), server().context(props))) {
+            final SmbSymlinkException e = assertThrows(SmbSymlinkException.class, link::exists);
+            assertFalse(e.isRelative(), "the target is a full path");
+            assertTrue(e.getSubstituteName().endsWith("\\" + target), "the target is reported: " + e.getSubstituteName());
         }
     }
 

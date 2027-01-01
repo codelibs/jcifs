@@ -49,7 +49,7 @@ import org.testcontainers.images.builder.Transferable;
 
 /**
  * RPC answers too large for one message: a server with several hundred shares, and a file with hundreds of entries in
- * its ACL.
+ * its ACL. The share that stores those ACLs also keeps what POSIX mode bits cannot express, such as a deny entry.
  */
 // the server started here does not speak SMB1
 @RequiresDialect(DialectVersion.SMB202)
@@ -116,9 +116,7 @@ class LargeRpcReplyIT extends AbstractSmbIT {
             final String entries = IntStream.range(0, ENTRIES)
                     .mapToObj(i -> "ACL:S-1-5-21-100-200-300-" + (5000 + i) + ":ALLOWED/0x0/READ")
                     .collect(Collectors.joining(","));
-            final var result = samba.execInContainer("smbcacls", "//127.0.0.1/acl", name, "-U", server().user() + "%" + server().password(),
-                    "-S", "ACL:S-1-1-0:ALLOWED/0x0/FULL," + entries);
-            assertEquals(0, result.getExitCode(), () -> result.getStdout() + result.getStderr());
+            setAcl(name, "ACL:S-1-1-0:ALLOWED/0x0/FULL," + entries);
 
             final ACE[] plain = file.getSecurity(false);
             assertEquals(ENTRIES + 1, plain.length);
@@ -129,6 +127,33 @@ class LargeRpcReplyIT extends AbstractSmbIT {
         } finally {
             context.close();
         }
+    }
+
+    @Test
+    @DisplayName("an explicit deny is reported as a deny entry naming the account")
+    void explicitDenyIsReported() throws Exception {
+        final CIFSContext context = server().context();
+        final String name = "denied.txt";
+        try (SmbFile file = new SmbFile(url("acl/" + name), context)) {
+            file.createNewFile();
+            // FILE_READ_DATA only, as the Windows fixture denies it
+            setAcl(name, "ACL:" + server().user() + ":DENIED/0x0/0x1,ACL:S-1-1-0:ALLOWED/0x0/FULL");
+
+            final ACE[] aces = file.getSecurity(true);
+            assertTrue(
+                    Arrays.stream(aces)
+                            .anyMatch(ace -> !ace.isAllow() && server().user().equalsIgnoreCase(ace.getSID().getAccountName())
+                                    && (ace.getAccessMask() & ACE.FILE_READ_DATA) != 0),
+                    "no deny entry names " + server().user() + " and read access: " + Arrays.toString(aces));
+        } finally {
+            context.close();
+        }
+    }
+
+    private static void setAcl(final String name, final String entries) throws Exception {
+        final var result = samba.execInContainer("smbcacls", "//127.0.0.1/acl", name, "-U", server().user() + "%" + server().password(),
+                "-S", entries);
+        assertEquals(0, result.getExitCode(), () -> result.getStdout() + result.getStderr());
     }
 
     private static String shareName(final int i) {

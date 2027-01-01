@@ -18,6 +18,10 @@ done
 mkdir -p /srv/outside
 chmod 0777 /srv/outside
 
+# A share the test accounts may connect to and may not list.
+mkdir -p /srv/listdenied
+chmod 0711 /srv/listdenied
+
 mkdir -p /var/log/samba /var/lib/samba/private
 
 for user in testuser1 testuser2; do
