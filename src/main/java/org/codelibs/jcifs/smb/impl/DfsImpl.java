@@ -727,26 +727,25 @@ public class DfsImpl implements DfsResolver {
         }
 
         key = key.toLowerCase(Locale.ROOT);
+        // cached keys end with a separator, so that a link does not match a name that only starts like it;
+        // without one here the link itself would not be found, and be asked for again until the request gives up.
+        // The root of the namespace is no link, and stays as it is.
+        if (!path.equals("\\") && !key.endsWith("\\")) {
+            key += '\\';
+        }
 
-        final int searchLen = key.length();
+        // the longest one: a referral for the namespace root, should there be one, starts every link in it
+        String longest = null;
         for (final String cachedKey : refs.map.keySet()) {
-            final int cachedKeyLen = cachedKey.length();
-
-            boolean match = false;
-            if (cachedKeyLen == searchLen) {
-                match = cachedKey.equals(key);
-            } else if (cachedKeyLen < searchLen) {
-                match = key.startsWith(cachedKey);
-            } else if (log.isTraceEnabled()) {
-                log.trace(key + " vs. " + cachedKey);
+            if (key.startsWith(cachedKey) && (longest == null || cachedKey.length() > longest.length())) {
+                longest = cachedKey;
             }
-
-            if (match) {
-                if (log.isDebugEnabled()) {
-                    log.debug("Matched " + cachedKey);
-                }
-                return refs.map.get(cachedKey);
+        }
+        if (longest != null) {
+            if (log.isDebugEnabled()) {
+                log.debug("Matched " + longest);
             }
+            return refs.map.get(longest);
         }
         if (log.isTraceEnabled()) {
             log.trace("No match for " + key);

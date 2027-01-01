@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -237,6 +238,55 @@ class DfsImplTest {
             when(mockCredentials.getUserDomain()).thenReturn(null);
             assertNull(dfsImpl.resolve(mockContext, "domain", "root", "\\"));
         }
+    }
+
+    /** A referral for the link at {@code \\server\dfs\link}, cached the way a PATH_NOT_COVERED reply leaves it. */
+    private DfsReferralDataInternal cacheLink() {
+        final DfsReferralDataInternal link = mock(DfsReferralDataInternal.class);
+        when(link.getPathConsumed()).thenReturn("\\server\\dfs\\link".length());
+        when(link.next()).thenReturn(link);
+        dfsImpl.cache(mockContext, "\\server\\dfs\\link", link);
+        return link;
+    }
+
+    @Test
+    @DisplayName("a cached link is found for the link itself and what is under it")
+    void cachedLinkIsFoundWithOrWithoutATrailingSeparator() throws SmbAuthException {
+        final DfsReferralDataInternal link = cacheLink();
+
+        for (final String path : new String[] { "\\link", "\\link\\", "\\LINK", "\\link\\file.txt" }) {
+            assertSame(link, dfsImpl.resolve(mockContext, "server", "dfs", path), path);
+        }
+    }
+
+    @Test
+    @DisplayName("a cached link is not used for a name that only starts like it")
+    void cachedLinkIsNotFoundForALongerName() throws SmbAuthException {
+        cacheLink();
+
+        assertNull(dfsImpl.resolve(mockContext, "server", "dfs", "\\link-extra"));
+        assertNull(dfsImpl.resolve(mockContext, "server", "dfs", "\\lin"));
+    }
+
+    @Test
+    @DisplayName("a referral for the namespace root does not hide a link in it")
+    void rootReferralDoesNotHideALink() throws SmbAuthException {
+        // What a PATH_NOT_COVERED reply for a path that is no link leaves behind: the root's own referral. The cache is
+        // a hash map, and with this server name it hands the root's key out first.
+        final DfsReferralDataInternal root = mock(DfsReferralDataInternal.class);
+        when(root.getPathConsumed()).thenReturn("\\fileserver\\dfs".length());
+        when(root.next()).thenReturn(root);
+        dfsImpl.cache(mockContext, "\\fileserver\\dfs\\sym", root);
+        final DfsReferralDataInternal link = mock(DfsReferralDataInternal.class);
+        when(link.getPathConsumed()).thenReturn("\\fileserver\\dfs\\link".length());
+        when(link.next()).thenReturn(link);
+        dfsImpl.cache(mockContext, "\\fileserver\\dfs\\link", link);
+
+        assertSame(link, dfsImpl.resolve(mockContext, "fileserver", "dfs", "\\link\\file.txt"));
+        assertSame(link, dfsImpl.resolve(mockContext, "fileserver", "dfs", "\\link"));
+        assertSame(root, dfsImpl.resolve(mockContext, "fileserver", "dfs", "\\other"));
+        // and the root itself is asked of the server in the URL, which need not be able to reach the name in the referral
+        assertNull(dfsImpl.resolve(mockContext, "fileserver", "dfs", "\\"));
     }
 
     @Nested
