@@ -93,6 +93,13 @@ public class Smb2QueryDirectoryRequest extends ServerMessageBlock2Request<Smb2Qu
     private String fileName;
 
     /**
+     * The smallest reply a listing asks for, whatever the list size. "." and ".." have to fit one reply together,
+     * since Samba before 4.19 never gets past a reply that holds only ".", and so does an entry with the longest
+     * name there is.
+     */
+    private static final int MIN_OUTPUT_BUFFER_LENGTH = 1024;
+
+    /**
      * Constructs an SMB2 query directory request with the given configuration.
      *
      * @param config the configuration for this request
@@ -112,8 +119,8 @@ public class Smb2QueryDirectoryRequest extends ServerMessageBlock2Request<Smb2Qu
     public Smb2QueryDirectoryRequest(final Configuration config, final byte[] fileId) {
         super(config, SMB2_QUERY_DIRECTORY);
         // no more than the single credit this request is charged covers
-        this.outputBufferLength = Math.min(Math.min(config.getMaximumBufferSize(), config.getListSize()), CREDIT_PAYLOAD_UNIT)
-                - Smb2QueryDirectoryResponse.OVERHEAD & ~0x7;
+        this.outputBufferLength = Math.max(Math.min(Math.min(config.getMaximumBufferSize(), config.getListSize()), CREDIT_PAYLOAD_UNIT)
+                - Smb2QueryDirectoryResponse.OVERHEAD & ~0x7, MIN_OUTPUT_BUFFER_LENGTH);
         this.fileId = fileId;
     }
 

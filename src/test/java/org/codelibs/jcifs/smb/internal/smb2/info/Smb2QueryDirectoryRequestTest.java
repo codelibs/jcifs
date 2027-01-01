@@ -14,6 +14,8 @@ import org.codelibs.jcifs.smb.internal.smb2.Smb2Constants;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
@@ -368,5 +370,17 @@ class Smb2QueryDirectoryRequestTest {
         // OutputBufferLength is at offset 28 of the request structure
         final int length = org.codelibs.jcifs.smb.internal.util.SMBUtil.readInt4(buffer, 28);
         assertTrue(length > 0 && length <= 65536, "asked for " + length + " bytes");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 1, 256, 1024 })
+    @DisplayName("a tiny list size still asks for a reply that holds \".\", \"..\" and the longest name")
+    void outputBufferHasAFloor(final int listSize) {
+        when(mockConfig.getListSize()).thenReturn(listSize);
+        request = new Smb2QueryDirectoryRequest(mockConfig);
+        final byte[] buffer = new byte[1024];
+        request.writeBytesWireFormat(buffer, 0);
+
+        assertEquals(1024, org.codelibs.jcifs.smb.internal.util.SMBUtil.readInt4(buffer, 28));
     }
 }
