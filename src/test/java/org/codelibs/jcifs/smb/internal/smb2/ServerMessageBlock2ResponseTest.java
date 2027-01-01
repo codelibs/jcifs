@@ -16,6 +16,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
@@ -719,6 +720,27 @@ class ServerMessageBlock2ResponseTest {
             assertTrue(endLatch.await(1, TimeUnit.SECONDS));
             assertTrue(response.isError());
         }
+    }
+
+    @Test
+    @DisplayName("a failure shows to a waiter only once it holds the monitor")
+    void failureIsPublishedUnderTheMonitor() throws Exception {
+        Thread receiver = new Thread(() -> response.exception(new IOException("end of stream")));
+        synchronized (response) {
+            receiver.start();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (receiver.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            assertSame(Thread.State.BLOCKED, receiver.getState());
+            // a waiter here has looked for a failure and looks for the reply next
+            assertFalse(response.isReceived(), "the failed request reads as answered");
+            assertNull(response.getException());
+        }
+        receiver.join(TimeUnit.SECONDS.toMillis(5));
+        assertTrue(response.isReceived());
+        assertTrue(response.isError());
+        assertNotNull(response.getException());
     }
 
     @ParameterizedTest
