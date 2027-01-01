@@ -790,7 +790,10 @@ public class SmbFile extends URLConnection implements SmbConstants {
             }
             if (request != null) {
                 request.path = dunc;
-                request.flags2 |= SmbConstants.FLAGS2_RESOLVE_PATHS_IN_DFS;
+                // the path is now relative to the share the referral names: marked as a DFS path, the server would take
+                // its first two names for a server and a share. Should that share be a namespace itself, SmbTree.send
+                // writes the path out in full and marks it.
+                request.flags2 &= ~SmbConstants.FLAGS2_RESOLVE_PATHS_IN_DFS;
             }
         } else if (tree.inDomainDfs && !(request instanceof NtTransQuerySecurityDesc) && !(request instanceof SmbComClose)
                 && !(request instanceof SmbComFindClose2)) {
