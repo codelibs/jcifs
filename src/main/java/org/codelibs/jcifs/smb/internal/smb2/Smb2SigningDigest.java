@@ -127,7 +127,7 @@ public class Smb2SigningDigest implements SMBSigningDigest {
         case Smb2Constants.SMB2_DIALECT_0300:
         case Smb2Constants.SMB2_DIALECT_0302:
             signingKey = Smb3KeyDerivation.deriveSigningKey(dialect, sessionKey, new byte[0] /* unimplemented */);
-            m = Mac.getInstance("AESCMAC", Crypto.getProvider());
+            m = AesCmac.newMac();
             break;
         case Smb2Constants.SMB2_DIALECT_0311:
             if (preauthIntegrityHash == null) {
@@ -137,10 +137,10 @@ public class Smb2SigningDigest implements SMBSigningDigest {
             // Only 3.1.1 negotiates the algorithm. Anything else, including an unset selection, is AES-CMAC -
             // which is what this client used before the context was offered, so the default is unchanged.
             if (signingAlgorithm == SigningNegotiateContext.SIGNING_ALGO_AES128_GMAC) {
-                m = Mac.getInstance("AES-GMAC", Crypto.getProvider());
+                m = AesGmac.newMac();
                 gmac = true;
             } else {
-                m = Mac.getInstance("AESCMAC", Crypto.getProvider());
+                m = AesCmac.newMac();
             }
             break;
         default:
@@ -148,9 +148,8 @@ public class Smb2SigningDigest implements SMBSigningDigest {
         }
 
         if (gmac) {
-            // Deliberately not initialised here. GMAC needs a per-message nonce, and BouncyCastle refuses to
-            // reuse an initialised GCM cipher - a second doFinal throws "GCM cipher cannot be reused for
-            // encryption" - so the key is kept and init happens per message instead.
+            // Deliberately not initialised here. GMAC needs a per-message nonce, and an initialised GCM cipher
+            // cannot be used a second time, so the key is kept and init happens per message instead.
             this.gmacKey = signingKey;
         } else {
             m.init(new SecretKeySpec(signingKey, "HMAC"));
@@ -164,12 +163,10 @@ public class Smb2SigningDigest implements SMBSigningDigest {
      *
      * <p>
      * For CMAC and HMAC this is the single instance built in the constructor, reset. For GMAC it is a <em>new</em>
-     * instance every time, because the nonce is per message and BouncyCastle tracks key/nonce pairs on the
-     * instance: re-initialising one with a nonce it has already seen fails with "cannot reuse nonce for GCM
-     * encryption". That guard is right for encryption and wrong for a MAC, where recomputing the same tag over
-     * the same message is exactly what verifying does - so one digest would refuse to verify a response it had
-     * just signed, and any retried or replayed message would fail on the second look. A fresh instance costs a
-     * cipher construction, which is nothing beside the round trip that carried the message.
+     * instance every time, because the nonce is per message and the platform's GCM refuses to be initialised with
+     * the key and nonce it had last: one digest would then refuse to verify a response it had just signed, and any
+     * retried or replayed message would fail on the second look. A fresh instance costs a cipher construction,
+     * which is nothing beside the round trip that carried the message.
      * </p>
      *
      * <p>
@@ -183,10 +180,10 @@ public class Smb2SigningDigest implements SMBSigningDigest {
             return this.digest;
         }
         try {
-            final Mac gmac = Mac.getInstance("AES-GMAC", Crypto.getProvider());
+            final Mac gmac = AesGmac.newMac();
             gmac.init(new SecretKeySpec(this.gmacKey, "AES"), new IvParameterSpec(gmacNonce(data, offset)));
             return gmac;
-        } catch (final NoSuchAlgorithmException | InvalidKeyException | InvalidAlgorithmParameterException e) {
+        } catch (final InvalidKeyException | InvalidAlgorithmParameterException e) {
             throw new IllegalStateException("Failed to initialise GMAC for signing", e);
         }
     }

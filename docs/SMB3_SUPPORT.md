@@ -54,7 +54,7 @@ out-of-range dialect fails the connection.
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Signing, HMAC-SHA256 (SMB 2.x) | Supported | |
-| Signing, AES-128-CMAC (SMB 3.x) | Supported | Via Bouncy Castle. The default on every SMB3 dialect, and the only option below 3.1.1. |
+| Signing, AES-128-CMAC (SMB 3.x) | Supported | On the platform's AES. The default on every SMB3 dialect, and the only option below 3.1.1. |
 | Inbound signature verification | Supported | Fail-closed: an unsigned response where a digest is in force also counts as a failure. Skipped for `STATUS_PENDING` interim responses, and for encrypted messages, which the AEAD tag authenticates instead (MS-SMB2 3.1.4.1). |
 | Pre-auth integrity, SHA-512 (SMB 3.1.1) | Supported | Chained over NEGOTIATE and every non-final SESSION_SETUP and fed into signing-key derivation, so tampering surfaces as a signature failure. Skipped for anonymous sessions. |
 | Secure negotiate (`FSCTL_VALIDATE_NEGOTIATE_INFO`) | Supported | Off by default. When enabled, sent on tree connect for signed SMB 3.0 and 3.0.2 sessions. Security mode, capabilities, dialect and server GUID are compared, and a mismatch disconnects the transport. Not sent on SMB 2.x. Not used on 3.1.1, which relies on pre-auth integrity. Enable with `jcifs.client.validateNegotiate=true`; `jcifs.client.requireSecureNegotiate=false` turns it off. |
