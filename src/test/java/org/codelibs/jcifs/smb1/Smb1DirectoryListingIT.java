@@ -218,6 +218,38 @@ class Smb1DirectoryListingIT extends AbstractSmbIT {
         }
     }
 
+    @Test
+    @DisplayName("the legacy client's listed entries are the files named, also for \".#\" and \"..#\" names")
+    void legacyListedNamesWithDotsAndHashAreThemselves() throws Exception {
+        final CIFSContext context = server().context(smb1Properties());
+        final String url = directoryUrl();
+        try (org.codelibs.jcifs.smb.impl.SmbFile dir = new org.codelibs.jcifs.smb.impl.SmbFile(url, context)) {
+            dir.mkdir();
+        }
+        final String[] names = { ".#lock.txt", "..#up.txt" };
+        for (final String name : names) {
+            try (org.codelibs.jcifs.smb.impl.SmbFile dir = new org.codelibs.jcifs.smb.impl.SmbFile(url, context);
+                    org.codelibs.jcifs.smb.impl.SmbFile file = new org.codelibs.jcifs.smb.impl.SmbFile(dir, name);
+                    OutputStream out = file.getOutputStream()) {
+                out.write(name.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        final NtlmPasswordAuthentication auth = new NtlmPasswordAuthentication("", server().user(), server().password());
+
+        final SmbFile[] listed = new SmbFile(url, auth).listFiles();
+
+        assertEquals(names.length, listed.length);
+        for (final SmbFile entry : listed) {
+            try (InputStream in = entry.getInputStream()) {
+                assertEquals(entry.getName(), new String(in.readAllBytes(), StandardCharsets.UTF_8), entry.getPath());
+            }
+            // and the entry's URL, kept as text, leads to it again
+            try (InputStream in = new SmbFile(entry.getPath(), auth).getInputStream()) {
+                assertEquals(entry.getName(), new String(in.readAllBytes(), StandardCharsets.UTF_8), entry.getPath());
+            }
+        }
+    }
+
     private static void write(final String url, final String contents, final CIFSContext context) throws Exception {
         try (org.codelibs.jcifs.smb.impl.SmbFile file = new org.codelibs.jcifs.smb.impl.SmbFile(url, context);
                 OutputStream out = file.getOutputStream()) {

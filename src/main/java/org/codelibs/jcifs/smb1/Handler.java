@@ -46,6 +46,28 @@ public class Handler extends URLStreamHandler {
         return new SmbFile(u);
     }
 
+    /** Stands in for a "." while the JDK resolves a reference; no name can hold it. */
+    private static final char HIDDEN_DOT = '\u0000';
+
+    /**
+     * Keeps "." or ".." right in front of a "#" from being taken for a step to this or the parent directory. There it
+     * is the start of a name such as ".#lock", which the JDK has cut in two at the "#" to make a fragment of the rest.
+     */
+    private static String hideDotsBeforeRef(final String spec, final int start, final int limit) {
+        if (limit >= spec.length() || spec.charAt(limit) != '#' || spec.indexOf(HIDDEN_DOT) >= 0) {
+            return spec;
+        }
+        int from = limit;
+        while (from > start && spec.charAt(from - 1) == '.') {
+            from--;
+        }
+        final int dots = limit - from;
+        if (dots < 1 || dots > 2 || from > start && spec.charAt(from - 1) != '/') {
+            return spec;
+        }
+        return spec.substring(0, from) + String.valueOf(HIDDEN_DOT).repeat(dots) + spec.substring(limit);
+    }
+
     @Override
     protected void parseURL(final URL u, String spec, final int start, int limit) {
         final String host = u.getHost();
@@ -59,8 +81,10 @@ public class Handler extends URLStreamHandler {
             spec = "//" + spec;
             limit += 2;
         }
-        super.parseURL(u, spec, start, limit);
-        path = u.getPath();
+        final String hidden = hideDotsBeforeRef(spec, start, limit);
+        super.parseURL(u, hidden, start, limit);
+        // only what was hidden here is put back, so that a NUL the caller wrote never becomes a "."
+        path = hidden.equals(spec) ? u.getPath() : u.getPath().replace(HIDDEN_DOT, '.');
         ref = u.getRef();
         if (ref != null) {
             path += '#' + ref;
