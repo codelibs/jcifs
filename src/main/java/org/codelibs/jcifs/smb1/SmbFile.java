@@ -2230,6 +2230,10 @@ public class SmbFile extends URLConnection implements SmbConstants {
                             reqx.setParam(dest.fid, off, n, b, 0, n);
                             dest.send(reqx, resp);
                         } else {
+                            // SMB_COM_WRITE carries 32 bits of the offset: what is beyond would be written from the start again
+                            if (off > 0xFFFF_FFFFL) {
+                                throw new SmbException("The server cannot write beyond 4 GiB");
+                            }
                             req.setParam(dest.fid, off, n, b, 0, n);
                             dest.send(req, resp);
                         }

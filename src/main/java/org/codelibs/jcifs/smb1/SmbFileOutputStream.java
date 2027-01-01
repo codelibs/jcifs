@@ -292,6 +292,10 @@ public class SmbFileOutputStream extends OutputStream {
                     len -= rspx.count;
                     off += rspx.count;
                 } else {
+                    // SMB_COM_WRITE carries 32 bits of the offset: what is beyond would be written from the start again
+                    if (fp > 0xFFFF_FFFFL) {
+                        throw new SmbException("The server cannot write beyond 4 GiB");
+                    }
                     req.setParam(file.fid, fp, len - w, b, off, w);
                     file.send(req, rsp);
                     fp += rsp.count;
