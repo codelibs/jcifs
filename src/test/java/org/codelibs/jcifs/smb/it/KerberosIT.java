@@ -44,6 +44,7 @@ import javax.security.auth.login.LoginContext;
 import javax.security.auth.login.LoginException;
 
 import org.codelibs.jcifs.smb.CIFSContext;
+import org.codelibs.jcifs.smb.impl.JAASAuthenticator;
 import org.codelibs.jcifs.smb.impl.Kerb5Authenticator;
 import org.codelibs.jcifs.smb.impl.NtlmPasswordAuthenticator;
 import org.codelibs.jcifs.smb.impl.SmbException;
@@ -60,6 +61,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.DockerClientFactory;
+import org.testcontainers.containers.Container.ExecResult;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.images.builder.ImageFromDockerfile;
@@ -177,6 +179,30 @@ class KerberosIT extends AbstractSmbIT {
             try (SmbFile share = new SmbFile(url, context)) {
                 assertTrue(share.exists(), "the logon should work when made again");
             }
+        }
+    }
+
+    @Test
+    @DisplayName("the JAAS authenticator logs on with a password")
+    void jaasAuthenticatorWithAPassword() throws Exception {
+        roundTrip(context(new Properties()).withCredentials(new JAASAuthenticator(REALM, USER, PASSWORD)), "share");
+    }
+
+    @Test
+    @DisplayName("the JAAS authenticator logs on with a keytab")
+    void jaasAuthenticatorWithAKeytab() throws Exception {
+        final ExecResult export = domainController.execInContainer("samba-tool", "domain", "exportkeytab", "/tmp/user.keytab",
+                "--principal=" + USER + "@" + REALM);
+        assertEquals(0, export.getExitCode(), export.getStdout() + export.getStderr());
+        final Path keytab = Files.createTempFile("jcifs-it", ".keytab");
+        try {
+            domainController.copyFileFromContainer("/tmp/user.keytab", keytab.toString());
+            final Map<String, String> options = Map.of("useKeyTab", "true", "keyTab", keytab.toString(), "principal", USER + "@" + REALM,
+                    "doNotPrompt", "true", "refreshKrb5Config", "true");
+
+            roundTrip(context(new Properties()).withCredentials(new JAASAuthenticator(options, REALM, USER, null)), "share");
+        } finally {
+            Files.delete(keytab);
         }
     }
 
