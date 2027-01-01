@@ -322,7 +322,9 @@ class DfsImplTest {
         first.intermediate();
         first.append(referral("\\server\\dfs3", "\\server\\dfs\\interlink"));
         dfsImpl.cache(mockContext, "\\server\\dfs\\interlink", first);
-        dfsImpl.cache(mockContext, "\\server\\dfs2\\link", referral("\\a\\x", "\\server\\dfs2\\link"));
+        final DfsReferralDataImpl twice = referral("\\a\\x", "\\server\\dfs2\\link");
+        twice.append(referral("\\c\\z", "\\server\\dfs2\\link"));
+        dfsImpl.cache(mockContext, "\\server\\dfs2\\link", twice);
         dfsImpl.cache(mockContext, "\\server\\dfs3\\link", referral("\\b\\y", "\\server\\dfs3\\link"));
 
         final DfsReferralData resolved = assertTimeoutPreemptively(Duration.ofSeconds(10),
@@ -335,7 +337,7 @@ class DfsImplTest {
             assertEquals("\\interlink\\link".length(), r.getPathConsumed());
             r = r.next();
         } while (r != resolved);
-        assertEquals(List.of("a", "b"), servers);
+        assertEquals(List.of("a", "c", "b"), servers);
     }
 
     @Nested
