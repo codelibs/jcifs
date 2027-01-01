@@ -36,6 +36,32 @@ jobs:
       if: always()
       run: python3 build_helpers/check-it-reports.py
 
+  # NAS appliances and older distributions ship older Samba releases, which
+  # behave differently from the one the image pins, so run the integration tests
+  # against one of them too: Alpine 3.15 carries Samba 4.15.
+  samba-4-15:
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up JDK 17
+      uses: actions/setup-java@v4
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+    - name: Build the Samba image from Alpine 3.15
+      run: |
+        sed -i 's/^FROM alpine:.*/FROM alpine:3.15/' build_helpers/samba/Dockerfile
+        grep -qx 'FROM alpine:3.15' build_helpers/samba/Dockerfile
+    - name: Run the integration tests on Samba 4.15
+      run: mvn -B verify -Dtest=NoSuchUnitTest -Dsurefire.failIfNoSpecifiedTests=false
+      env:
+        JCIFS_IT_REQUIRED: "true"
+    - name: Check that the integration tests actually ran
+      if: always()
+      run: python3 build_helpers/check-it-reports.py
+
   # Same idea as the Windows dialect matrix: the build above negotiates freely
   # and settles on SMB 3.1.1, so pin the range and run the integration tests
   # again one dialect at a time. Samba is the backend that PRs always have, so

@@ -43,8 +43,11 @@ import org.junit.jupiter.params.provider.ValueSource;
 @RequiresBackend(SmbBackend.SAMBA)
 class LegacyChildNameIT extends LegacySambaIT {
 
-    /** Names below the directory itself. A ":" addresses an alternate data stream of the file named before it. */
-    private static final List<String> CHILDREN = List.of("plain.txt", "sub/inner.txt", "plain.txt:stream", "sub/inner.txt:st", "a:b",
+    /**
+     * Names below the directory itself. A ":" addresses an alternate data stream of the file named before it. The files
+     * whose streams are used are not written themselves: Samba 4.15 drops the streams of a file that is overwritten.
+     */
+    private static final List<String> CHILDREN = List.of("plain.txt", "sub/inner.txt", "streamed.txt:stream", "sub/streamed.txt:st", "a:b",
             "url:x", "URL:y", "smb:x", "C:notes", "h#sh:1");
 
     private static final List<String> LISTED =

@@ -1910,7 +1910,9 @@ public class SmbFile extends URLConnection implements SmbResource, SmbConstants 
             }
 
             this.isExists = true;
-            this.createTime = info.getCreateTime();
+            // A close does not change the creation time, and once a client has set one Samba 4.15 still reports the file
+            // system's own with the close, so the value from the open is kept.
+            this.createTime = createResp.getCreateTime();
             this.lastModified = info.getLastWriteTime();
             this.lastAccess = info.getLastAccessTime();
             this.changeTime = info.getChangeTime();
