@@ -21,7 +21,6 @@ import java.security.GeneralSecurityException;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.InvalidKeyException;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 
 import javax.crypto.Mac;
@@ -32,7 +31,6 @@ import org.codelibs.jcifs.smb.internal.CommonServerMessageBlock;
 import org.codelibs.jcifs.smb.internal.SMBSigningDigest;
 import org.codelibs.jcifs.smb.internal.smb2.nego.SigningNegotiateContext;
 import org.codelibs.jcifs.smb.internal.util.SMBUtil;
-import org.codelibs.jcifs.smb.util.Crypto;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
