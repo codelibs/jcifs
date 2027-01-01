@@ -241,6 +241,16 @@ if (Get-Command -Name Install-WindowsFeature -ErrorAction SilentlyContinue) {
             New-DfsnFolder -Path $folderPath -TargetPath $folder.Target -State Online -TargetState Online | Out-Null
         }
     }
+    # A link that leads to a folder of a share rather than to its root, and one that sits in a plain directory of the
+    # namespace: what delete() must not reach through.
+    New-Item -Path (Join-Path $Root 'share\guarded') -ItemType Directory -Force | Out-Null
+    New-Item -Path (Join-Path $Root 'dfs\nested') -ItemType Directory -Force | Out-Null
+    foreach ($name in 'sublink', 'nested\inner') {
+        if (-not (Get-DfsnFolder -Path "$dfsPath\$name" -ErrorAction SilentlyContinue)) {
+            New-DfsnFolder -Path "$dfsPath\$name" -TargetPath "\\$env:COMPUTERNAME\share\guarded" -State Online -TargetState Online | Out-Null
+        }
+    }
+
     # A second, reachable target so "multi" exercises failover past the dead one.
     $multiPath = "$dfsPath\multi"
     $liveTarget = "\\$env:COMPUTERNAME\share"

@@ -132,6 +132,13 @@ ln -sfn "msdfs:${DFS_TARGET_HOST}\\testuser2private"                   /srv/dfs2
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\dfs2,${DFS_TARGET_HOST}\\missing"   /srv/dfs/failoverroot
 ln -sfn "msdfs:${DFS_TARGET_HOST}\\symlinks"                           /srv/dfs/symlinks
 
+# A link that leads to a folder of a share rather than to its root, and one that sits in a plain directory of the
+# namespace: what delete() must not reach through.
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\share\\guarded"                      /srv/dfs/sublink
+mkdir -p /srv/dfs/nested
+ln -sfn "msdfs:${DFS_TARGET_HOST}\\share\\guarded"                      /srv/dfs/nested/inner
+chmod 0777 /srv/dfs/nested
+
 testparm --suppress-prompt >/dev/null
 
 exec smbd --foreground --no-process-group --debug-stdout
