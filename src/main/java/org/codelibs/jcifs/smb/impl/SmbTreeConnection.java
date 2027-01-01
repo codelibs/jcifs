@@ -18,6 +18,7 @@
 package org.codelibs.jcifs.smb.impl;
 
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Locale;
@@ -41,6 +42,7 @@ import org.codelibs.jcifs.smb.internal.smb1.com.SmbComClose;
 import org.codelibs.jcifs.smb.internal.smb1.com.SmbComFindClose2;
 import org.codelibs.jcifs.smb.internal.smb1.trans.nt.NtTransQuerySecurityDesc;
 import org.codelibs.jcifs.smb.util.SmbUpcase;
+import org.codelibs.jcifs.smb.util.transport.RequestTimeoutException;
 import org.codelibs.jcifs.smb.util.transport.TransportException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -660,7 +662,11 @@ class SmbTreeConnection {
         final DfsReferralData start = referral != null ? referral : this.ctx.getDfs().resolve(this.ctx, hostName, loc.getShare(), path);
         DfsReferralData dr = start;
         IOException last = null;
+        boolean connectedAgain = false;
+        boolean again;
         do {
+            again = false;
+            SmbTransportInternal used = null;
             if (dr != null) {
                 targetDomain = dr.getDomain();
                 host = dr.getServer().toLowerCase(Locale.ROOT);
@@ -677,6 +683,7 @@ class SmbTreeConnection {
                             .getSmbTransport(this.ctx, host, loc.getPort(), true, loc.shouldForceSigning())
                             .unwrap(SmbTransportInternal.class);
                     final SmbTransportInternal trans = this.exclusiveTransport;
+                    used = trans;
                     try (SmbSessionInternal smbSession = trans.getSmbSession(this.ctx, host, targetDomain).unwrap(SmbSessionInternal.class);
                             SmbTreeImpl uct = smbSession.getSmbTree(share, null).unwrap(SmbTreeImpl.class);
                             SmbTreeImpl ct = connectTree(loc, host, share, trans, uct, dr)) {
@@ -694,7 +701,7 @@ class SmbTreeConnection {
                         .unwrap(SmbTransportInternal.class);
                         SmbSessionInternal smbSession = trans.getSmbSession(this.ctx, host, targetDomain).unwrap(SmbSessionInternal.class);
                         SmbTreeImpl uct = smbSession.getSmbTree(share, null).unwrap(SmbTreeImpl.class);
-                        SmbTreeImpl ct = connectTree(loc, host, share, trans, uct, dr)) {
+                        SmbTreeImpl ct = connectTree(loc, host, share, used = trans, uct, dr)) {
                     if (dr != null) {
                         useReferral(loc, ct, dr, start, referral != null, path);
                     }
@@ -703,14 +710,35 @@ class SmbTreeConnection {
                 }
             } catch (final IOException e) {
                 last = e;
-                log.debug("Referral failed, trying next", e);
+                // a connection from the pool can go away just as it is handed out, and nothing else retries this
+                again = !connectedAgain && isLost(used, e);
+                connectedAgain |= again;
+                log.debug(again ? "Connection lost, connecting again" : "Referral failed, trying next", e);
             }
 
-            if (dr != null) {
+            if (!again && dr != null) {
                 dr = dr.next();
             }
-        } while (dr != start);
+        } while (again || dr != start);
         throw last;
+    }
+
+    /*
+     * Whether the connection went away while the tree was being connected on it, so that another one may serve. A reply
+     * that did not come in time is not that: another connection would only be waited on as long again.
+     */
+    private static boolean isLost(final SmbTransportInternal trans, final IOException failure) {
+        if (trans == null || !trans.isDisconnected() || causedByInterrupt(failure) || Thread.currentThread().isInterrupted()) {
+            return false;
+        }
+        boolean transportFailure = false;
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof RequestTimeoutException || cause instanceof SocketTimeoutException) {
+                return false;
+            }
+            transportFailure |= cause instanceof TransportException;
+        }
+        return transportFailure;
     }
 
     /*
