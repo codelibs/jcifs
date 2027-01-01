@@ -166,12 +166,12 @@ public class SmbComQueryInformationResponseTest {
 
     @Test
     void testFileSizeOverflow() {
-        // Test file size that overflows signed int
+        // Test file size that a signed int cannot hold
         response = new SmbComQueryInformationResponse(mockConfig, 0L);
         setFieldValue(response, "wordCount", 10);
 
         byte[] buffer = new byte[256];
-        long overflowSize = 0xFFFFFFFFL; // This will become -1 as signed int
+        long overflowSize = 0xFFFFFFFFL;
 
         SMBUtil.writeInt2(0, buffer, 0);
         SMBUtil.writeUTime(0, buffer, 2);
@@ -179,8 +179,8 @@ public class SmbComQueryInformationResponseTest {
 
         response.readParameterWordsWireFormat(buffer, 0);
 
-        // 0xFFFFFFFF becomes -1 when interpreted as signed int
-        assertEquals(-1L, response.getSize());
+        // the field is unsigned
+        assertEquals(0xFFFFFFFFL, response.getSize());
     }
 
     @Test
@@ -279,7 +279,7 @@ public class SmbComQueryInformationResponseTest {
     void testMaximumFileSize() {
         // Test with maximum unsigned 32-bit file size
         // Note: fileSize is stored as signed int in SmbComQueryInformationResponse
-        // 0xFFFFFFFF becomes -1 when interpreted as signed int
+        // the largest size the 32-bit field can hold
         response = new SmbComQueryInformationResponse(mockConfig, 0L);
         setFieldValue(response, "wordCount", 10);
 
@@ -292,8 +292,8 @@ public class SmbComQueryInformationResponseTest {
 
         response.readParameterWordsWireFormat(buffer, 0);
 
-        // When 0xFFFFFFFF is read as signed int, it becomes -1
-        assertEquals(-1L, response.getSize());
+        // the field is unsigned
+        assertEquals(0xFFFFFFFFL, response.getSize());
     }
 
     // Helper methods for reflection
