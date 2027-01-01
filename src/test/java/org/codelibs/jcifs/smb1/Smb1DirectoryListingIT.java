@@ -31,6 +31,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
 
@@ -181,6 +182,18 @@ class Smb1DirectoryListingIT extends AbstractSmbIT {
         try (org.codelibs.jcifs.smb.impl.SmbFile file = new org.codelibs.jcifs.smb.impl.SmbFile(kept, context)) {
             assertTrue(file.exists(), "delete() on the link removed what is behind it");
         }
+    }
+
+    @Test
+    @DisplayName("the legacy client lists the shares of a server on the port of its URL")
+    void legacySharesAreListedOnThePortOfTheUrl() throws Exception {
+        final SmbFile server = new SmbFile("smb://" + samba.getHost() + ":" + samba.getMappedPort(445) + "/",
+                new NtlmPasswordAuthentication("", server().user(), server().password()));
+
+        final List<String> shares = Arrays.asList(server.list());
+
+        // RAP, which a failed RPC listing falls back to, leaves out names this long
+        assertTrue(shares.contains("share-encrypted"), shares.toString());
     }
 
     /** A path sent share-relative but marked as a DFS path loses its first two names on the way. */
