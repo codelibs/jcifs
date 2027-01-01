@@ -100,6 +100,26 @@ class LegacyRandomAccessIT extends LegacySambaIT {
     }
 
     @Test
+    @DisplayName("an appending stream that cannot learn the length writes nothing")
+    void appendingStreamNeedsTheLength() throws Exception {
+        final String directory = newDirectory();
+
+        runClient(Client.class, DEFAULTS, List.of(), "appendWithoutLength", directory);
+
+        assertEquals("0123456789", shell("cat /srv/share/" + directory + "/kept.txt"));
+    }
+
+    @Test
+    @DisplayName("a stream writes each part once, in its place, without NT SMBs")
+    void streamWritesWithoutNtSmbs() throws Exception {
+        final String directory = newDirectory();
+
+        runClient(Client.class, DEFAULTS, List.of("-Djcifs.client.useNTSmbs=false"), "plainWrites", directory);
+
+        assertEquals(sha256(content()), serverSha256(directory + "/plain.bin"));
+    }
+
+    @Test
     @DisplayName("length() follows a file that a stream, a copy or a rename replaces")
     void lengthFollowsAReplacedFile() throws Exception {
         runClient(Client.class, DEFAULTS, List.of(), "replaced", newDirectory());
@@ -281,6 +301,28 @@ class LegacyRandomAccessIT extends LegacySambaIT {
                 new SmbFile(directory + "renamed.txt", auth).delete();
                 source.renameTo(renamed);
                 assertEquals(10, renamed.length());
+            }
+            case "appendWithoutLength" -> {
+                write(new SmbFile(directory + "kept.txt", auth), "0123456789");
+                // the query for the length fails, as one that gets no reply does
+                final SmbFile file = new SmbFile(directory + "kept.txt", auth) {
+                    @Override
+                    public long length() throws SmbException {
+                        throw new SmbException("no reply");
+                    }
+                };
+                assertThrows(SmbException.class, () -> {
+                    try (SmbFileOutputStream out = new SmbFileOutputStream(file, true)) {
+                        out.write('x');
+                    }
+                });
+            }
+            case "plainWrites" -> {
+                final byte[] content = content();
+                try (SmbFileOutputStream out = new SmbFileOutputStream(new SmbFile(directory + "plain.bin", auth))) {
+                    out.write(content, 0, 100_000);
+                    out.write(content, 100_000, content.length - 100_000);
+                }
             }
             case "endInside" -> endInside(new SmbFile(directory + "short.bin", auth));
             case "lines" -> lines(new SmbFile(directory + "lines.txt", auth));

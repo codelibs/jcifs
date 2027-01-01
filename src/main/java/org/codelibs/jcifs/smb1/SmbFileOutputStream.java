@@ -144,17 +144,6 @@ public class SmbFileOutputStream extends OutputStream {
         this.append = append;
         this.openFlags = openFlags;
         this.access = openFlags >>> 16 & 0xFFFF;
-        if (append) {
-            try {
-                // a length cached earlier would have this stream overwrite what has been written since
-                file.clearAttributeCache();
-                fp = file.length();
-            } catch (final SmbAuthException sae) {
-                throw sae;
-            } catch (final SmbException se) {
-                fp = 0L;
-            }
-        }
         if (file instanceof SmbNamedPipe && file.unc.startsWith("\\pipe\\")) {
             file.unc = file.unc.substring(5);
             file.send(new TransWaitNamedPipe("\\pipe" + file.unc), new TransWaitNamedPipeResponse());
@@ -163,6 +152,9 @@ public class SmbFileOutputStream extends OutputStream {
         this.openFlags &= ~(SmbFile.O_CREAT | SmbFile.O_TRUNC); /* in case close and reopen */
         // the open may have truncated the file
         file.clearAttributeCache();
+        if (append) {
+            seekToEnd();
+        }
         writeSize = file.tree.session.transport.snd_buf_size - 70;
 
         useNTSmbs = file.tree.session.transport.hasCapability(SmbConstants.CAP_NT_SMBS);
@@ -221,13 +213,25 @@ public class SmbFileOutputStream extends OutputStream {
         return file.isOpen();
     }
 
+    /** Puts the position of an appending stream at the end of the file, which is open. */
+    private void seekToEnd() throws SmbException {
+        // a length cached earlier would have this stream overwrite what has been written since
+        file.clearAttributeCache();
+        try {
+            fp = file.length();
+        } catch (final SmbException e) {
+            // there is no position to write at: do not leave the file open to be written at another
+            file.close();
+            throw e;
+        }
+    }
+
     void ensureOpen() throws IOException {
         // ensure file is open
         if (!file.isOpen()) {
             file.open(openFlags, access | SmbConstants.FILE_WRITE_DATA, SmbFile.ATTR_NORMAL, 0);
             if (append) {
-                file.clearAttributeCache();
-                fp = file.length();
+                seekToEnd();
             }
         }
     }
@@ -289,10 +293,10 @@ public class SmbFileOutputStream extends OutputStream {
                     off += rspx.count;
                 } else {
                     req.setParam(file.fid, fp, len - w, b, off, w);
+                    file.send(req, rsp);
                     fp += rsp.count;
                     len -= rsp.count;
                     off += rsp.count;
-                    file.send(req, rsp);
                 }
             } while (len > 0);
         } finally {
