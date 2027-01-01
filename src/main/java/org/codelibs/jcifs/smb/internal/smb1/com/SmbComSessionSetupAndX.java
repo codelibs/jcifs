@@ -134,6 +134,15 @@ public class SmbComSessionSetupAndX extends AndXServerMessageBlock {
         }
     }
 
+    /**
+     * Whether this is the extended security form of the request, which carries a security token.
+     *
+     * @return whether a security token is sent instead of password hashes
+     */
+    public boolean carriesSecurityBlob() {
+        return this.blob != null;
+    }
+
     @Override
     protected int getBatchLimit(final Configuration cfg, final byte cmd) {
         return cmd == SMB_COM_TREE_CONNECT_ANDX ? cfg.getBatchLimit("SessionSetupAndX.TreeConnectAndX") : 0;

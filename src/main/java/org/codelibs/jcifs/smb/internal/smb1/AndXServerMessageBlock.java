@@ -188,8 +188,8 @@ public abstract class AndXServerMessageBlock extends ServerMessageBlock {
         this.length = len;
 
         if (isRetainPayload()) {
-            final byte[] payload = new byte[len];
-            System.arraycopy(buffer, 4, payload, 0, len);
+            final byte[] payload = new byte[getSignedLength(len)];
+            System.arraycopy(buffer, 4, payload, 0, payload.length);
             setRawPayload(payload);
         }
 
