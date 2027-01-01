@@ -63,7 +63,7 @@ class ListedUrlIT extends AbstractSmbIT {
 
     @ParameterizedTest
     @ValueSource(strings = { "日本語ファイル.txt", "with space.txt", "with+plus.txt", "with&amp.txt", "with%percent.txt", "with#hash.txt",
-            "with;semicolon.txt", "with@at.txt", "with'apostrophe.txt", "with~tilde.txt" })
+            "with;semicolon.txt", "with@at.txt", "with'apostrophe.txt", "with~tilde.txt", ".#lock.txt", "..#up.txt" })
     @DisplayName("a listed file reopens from its URL")
     void listedFileReopensFromItsUrl(final String name) throws Exception {
         final CIFSContext context = server().context();

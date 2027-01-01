@@ -1,5 +1,8 @@
 package org.codelibs.jcifs.smb1;
 
+import java.net.MalformedURLException;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -151,5 +154,25 @@ public class HandlerTest {
         // Protocol should be consistent
         assertEquals(url1.getProtocol(), url2.getProtocol());
         assertEquals("smb", url1.getProtocol());
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "smb1://h/s/dir/, ./.#lock, /s/dir/.#lock", "smb1://h/s/dir/, ./..#up, /s/dir/..#up",
+            "smb1://h/s/dir/, .#lock/, /s/dir/.#lock/", "smb1://h/s/dir/, smb1://h/s/dir/..#up/x, /s/dir/..#up/x",
+            "smb1://h/s/a#b/, ./..#up, /s/a#b/..#up", "smb1://h/s/dir/, ../#x, /s/#x", "smb1://h/s/dir/, ./#x, /s/dir/#x" })
+    @DisplayName("\".\" and \"..\" in front of a \"#\" belong to a name, not to the path")
+    void dotsBeforeHashArePartOfTheName(final String base, final String reference, final String path) throws MalformedURLException {
+        final URL url = new URL(new URL(null, base, new Handler()), reference, new Handler());
+
+        assertEquals(path, url.getPath());
+        assertEquals(path, new URL(null, url.toExternalForm(), new Handler()).getPath(), "the URL as text");
+    }
+
+    @Test
+    @DisplayName("a NUL written in a URL is not turned into a \".\"")
+    void nulInTheUrlStaysWhatItWas() throws MalformedURLException {
+        final URL url = new URL(null, "smb1://h/s/\0\0/.#x", new Handler());
+
+        assertEquals("/s/\0\0/.#x", url.getPath());
     }
 }
