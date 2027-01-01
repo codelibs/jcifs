@@ -338,8 +338,9 @@ class DfsReconnectIT extends AbstractSmbIT {
         }
 
         int answered = 0;
-        // whether the client has noticed the second loss when it sends the request is a race, so try more than once
-        for (int round = 0; round < 3; round++) {
+        // whether the client has noticed the second loss when it sends the request is a race: a few answers are wanted,
+        // and an attempt that fails says nothing
+        for (int round = 0; round < 20 && answered < 3; round++) {
             final CIFSContext context = server().context(quickTimeout());
             try (TcpRelay relay = relay()) {
                 final AtomicBoolean first = new AtomicBoolean();
