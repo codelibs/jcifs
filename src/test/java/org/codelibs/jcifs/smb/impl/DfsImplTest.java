@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -32,6 +33,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -41,6 +43,7 @@ import java.util.concurrent.TimeUnit;
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.Credentials;
+import org.codelibs.jcifs.smb.DfsReferralData;
 import org.codelibs.jcifs.smb.SmbTransportPool;
 import org.codelibs.jcifs.smb.internal.dfs.DfsReferralDataImpl;
 import org.codelibs.jcifs.smb.internal.dfs.DfsReferralDataInternal;
@@ -310,6 +313,29 @@ class DfsImplTest {
         for (final String path : new String[] { "\\interlink", "\\interlink\\", "\\interlink\\file.txt" }) {
             assertEquals("\\interlink".length(), dfsImpl.resolve(mockContext, "server", "dfs", path).getPathConsumed(), path);
         }
+    }
+
+    @Test
+    @DisplayName("a link into another namespace with two targets is resolved through each of them")
+    void interlinkWithTwoTargetsIsResolved() {
+        final DfsReferralDataImpl first = referral("\\server\\dfs2", "\\server\\dfs\\interlink");
+        first.intermediate();
+        first.append(referral("\\server\\dfs3", "\\server\\dfs\\interlink"));
+        dfsImpl.cache(mockContext, "\\server\\dfs\\interlink", first);
+        dfsImpl.cache(mockContext, "\\server\\dfs2\\link", referral("\\a\\x", "\\server\\dfs2\\link"));
+        dfsImpl.cache(mockContext, "\\server\\dfs3\\link", referral("\\b\\y", "\\server\\dfs3\\link"));
+
+        final DfsReferralData resolved = assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> dfsImpl.resolve(mockContext, "server", "dfs", "\\interlink\\link\\file.txt"));
+
+        final List<String> servers = new ArrayList<>();
+        DfsReferralData r = resolved;
+        do {
+            servers.add(r.getServer());
+            assertEquals("\\interlink\\link".length(), r.getPathConsumed());
+            r = r.next();
+        } while (r != resolved);
+        assertEquals(List.of("a", "b"), servers);
     }
 
     @Nested

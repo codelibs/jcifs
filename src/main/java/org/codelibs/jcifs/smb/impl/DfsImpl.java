@@ -395,34 +395,38 @@ public class DfsImpl implements DfsResolver {
     private DfsReferralDataInternal resolveIntermediates(final CIFSContext tf, final String path, final int depthLimit,
             final DfsReferralDataInternal dr) throws SmbAuthException {
         DfsReferralDataInternal res = null;
-        final DfsReferralDataInternal start = dr;
-        DfsReferralDataInternal r = start;
+        DfsReferralDataInternal last = null;
+        DfsReferralDataInternal r = dr;
         do {
-            r = start.next();
             // a link to the root of another namespace has no path: a separator in its place would be a character that
             // the next referral does not consume
-            final String refPath = dr.getPath() != null && !dr.getPath().isEmpty() ? '\\' + dr.getPath() : "";
+            final String refPath = r.getPath() != null && !r.getPath().isEmpty() ? '\\' + r.getPath() : "";
             final String nextPath = refPath + (path != null ? path.substring(r.getPathConsumed()) : "");
             if (log.isDebugEnabled()) {
                 log.debug(String.format("Intermediate referral, server %s share %s refPath %s origPath %s nextPath %s", r.getServer(),
                         r.getShare(), r.getPath(), path, nextPath));
             }
             final DfsReferralData nextstart = resolve(tf, r.getServer(), r.getShare(), nextPath, depthLimit - 1);
-            final DfsReferralData next = nextstart;
 
-            if (next != null) {
+            if (nextstart != null) {
+                DfsReferralData next = nextstart;
                 do {
                     if (log.isDebugEnabled()) {
                         log.debug("Next referral is " + next);
                     }
+                    final DfsReferralDataInternal combined = r.combine(next);
                     if (res == null) {
-                        res = r.combine(next);
+                        res = combined;
                     } else {
-                        res.append(r.combine(next));
+                        // after the last one, so that the targets keep their order
+                        last.append(combined);
                     }
+                    last = combined;
+                    next = next.next();
                 } while (next != nextstart);
             }
-        } while (r != start);
+            r = r.next();
+        } while (r != dr);
 
         if (res != null) {
             return res;
