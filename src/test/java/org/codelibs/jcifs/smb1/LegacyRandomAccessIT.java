@@ -88,6 +88,23 @@ class LegacyRandomAccessIT extends LegacySambaIT {
         assertEquals(String.valueOf((1L << 32) + 100), shell("stat -c %s /srv/share/" + directory + "/large-length.bin").trim());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = { DEFAULTS, SIGNED, NO_EXTENDED_SECURITY })
+    @DisplayName("appending streams go on where the file ends")
+    void appendingStreamsGoOnAtTheEnd(final String profile) throws Exception {
+        final String directory = newDirectory();
+
+        runClient(Client.class, profile, List.of(), "appends", directory);
+
+        assertEquals("first,second,third,before,after,", shell("cat /srv/share/" + directory + "/appended.txt"));
+    }
+
+    @Test
+    @DisplayName("length() follows a file that a stream, a copy or a rename replaces")
+    void lengthFollowsAReplacedFile() throws Exception {
+        runClient(Client.class, DEFAULTS, List.of(), "replaced", newDirectory());
+    }
+
     @Test
     @DisplayName("a typed read fails when the file ends inside the value")
     void typedReadFailsWhenTheFileEndsInside() throws Exception {
@@ -234,6 +251,37 @@ class LegacyRandomAccessIT extends LegacySambaIT {
                     raf.file.setLength((1L << 32) + 100);
                 }
             }
+            case "appends" -> {
+                final SmbFile file = new SmbFile(directory + "appended.txt", auth);
+                for (final String part : List.of("first,", "second,", "third,")) {
+                    try (SmbFileOutputStream out = new SmbFileOutputStream(file, true)) {
+                        out.write(part.getBytes(StandardCharsets.US_ASCII));
+                    }
+                }
+                try (SmbFileOutputStream out = new SmbFileOutputStream(file, true)) {
+                    out.write("before,".getBytes(StandardCharsets.US_ASCII));
+                    // the stream has to open the file again, as after a lost connection
+                    file.close();
+                    out.write("after,".getBytes(StandardCharsets.US_ASCII));
+                }
+            }
+            case "replaced" -> {
+                final SmbFile source = write(new SmbFile(directory + "source.txt", auth), "0123456789");
+                final SmbFile rewritten = write(new SmbFile(directory + "rewritten.txt", auth), "0123456789");
+                assertEquals(10, rewritten.length());
+                write(rewritten, "abc");
+                assertEquals(3, rewritten.length());
+
+                source.copyTo(rewritten);
+                assertEquals(10, rewritten.length());
+
+                final SmbFile renamed = write(new SmbFile(directory + "renamed.txt", auth), "abc");
+                assertEquals(3, renamed.length());
+                // a second object for the same name removes the file, so that this one still has its length
+                new SmbFile(directory + "renamed.txt", auth).delete();
+                source.renameTo(renamed);
+                assertEquals(10, renamed.length());
+            }
             case "endInside" -> endInside(new SmbFile(directory + "short.bin", auth));
             case "lines" -> lines(new SmbFile(directory + "lines.txt", auth));
             case "longUtf" -> {
@@ -266,6 +314,13 @@ class LegacyRandomAccessIT extends LegacySambaIT {
             }
             default -> throw new IllegalArgumentException(scenario);
             }
+        }
+
+        private static SmbFile write(final SmbFile file, final String contents) throws IOException {
+            try (SmbFileOutputStream out = new SmbFileOutputStream(file)) {
+                out.write(contents.getBytes(StandardCharsets.US_ASCII));
+            }
+            return file;
         }
 
         private static void endInside(final SmbFile file) throws Exception {

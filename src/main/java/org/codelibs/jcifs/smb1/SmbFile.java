@@ -2170,7 +2170,7 @@ public class SmbFile extends URLConnection implements SmbConstants {
         }
 
         attrExpiration = sizeExpiration = 0;
-        dest.attrExpiration = 0;
+        dest.clearAttributeCache();
 
         /*
          * Rename Request / Response
@@ -2354,6 +2354,7 @@ public class SmbFile extends URLConnection implements SmbConstants {
                     se.printStackTrace(log);
                 }
             } finally {
+                dest.clearAttributeCache();
                 close();
             }
         }

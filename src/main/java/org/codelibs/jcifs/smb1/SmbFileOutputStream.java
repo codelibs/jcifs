@@ -146,6 +146,8 @@ public class SmbFileOutputStream extends OutputStream {
         this.access = openFlags >>> 16 & 0xFFFF;
         if (append) {
             try {
+                // a length cached earlier would have this stream overwrite what has been written since
+                file.clearAttributeCache();
                 fp = file.length();
             } catch (final SmbAuthException sae) {
                 throw sae;
@@ -159,6 +161,8 @@ public class SmbFileOutputStream extends OutputStream {
         }
         file.open(openFlags, access | SmbConstants.FILE_WRITE_DATA, SmbFile.ATTR_NORMAL, 0);
         this.openFlags &= ~(SmbFile.O_CREAT | SmbFile.O_TRUNC); /* in case close and reopen */
+        // the open may have truncated the file
+        file.clearAttributeCache();
         writeSize = file.tree.session.transport.snd_buf_size - 70;
 
         useNTSmbs = file.tree.session.transport.hasCapability(SmbConstants.CAP_NT_SMBS);
@@ -222,6 +226,7 @@ public class SmbFileOutputStream extends OutputStream {
         if (!file.isOpen()) {
             file.open(openFlags, access | SmbConstants.FILE_WRITE_DATA, SmbFile.ATTR_NORMAL, 0);
             if (append) {
+                file.clearAttributeCache();
                 fp = file.length();
             }
         }
@@ -267,27 +272,31 @@ public class SmbFileOutputStream extends OutputStream {
         }
 
         int w;
-        do {
-            w = len > writeSize ? writeSize : len;
-            if (useNTSmbs) {
-                reqx.setParam(file.fid, fp, len - w, b, off, w);
-                if ((flags & 1) != 0) {
-                    reqx.setParam(file.fid, fp, len, b, off, w);
-                    reqx.writeMode = 0x8;
+        try {
+            do {
+                w = len > writeSize ? writeSize : len;
+                if (useNTSmbs) {
+                    reqx.setParam(file.fid, fp, len - w, b, off, w);
+                    if ((flags & 1) != 0) {
+                        reqx.setParam(file.fid, fp, len, b, off, w);
+                        reqx.writeMode = 0x8;
+                    } else {
+                        reqx.writeMode = 0;
+                    }
+                    file.send(reqx, rspx);
+                    fp += rspx.count;
+                    len -= rspx.count;
+                    off += rspx.count;
                 } else {
-                    reqx.writeMode = 0;
+                    req.setParam(file.fid, fp, len - w, b, off, w);
+                    fp += rsp.count;
+                    len -= rsp.count;
+                    off += rsp.count;
+                    file.send(req, rsp);
                 }
-                file.send(reqx, rspx);
-                fp += rspx.count;
-                len -= rspx.count;
-                off += rspx.count;
-            } else {
-                req.setParam(file.fid, fp, len - w, b, off, w);
-                fp += rsp.count;
-                len -= rsp.count;
-                off += rsp.count;
-                file.send(req, rsp);
-            }
-        } while (len > 0);
+            } while (len > 0);
+        } finally {
+            file.clearAttributeCache();
+        }
     }
 }

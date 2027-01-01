@@ -423,6 +423,9 @@ public class SmbRandomAccessFile implements SmbRandomAccess {
                         new Trans2SetFileInformationResponse(th.getConfig()), RequestParam.NO_RETRY);
             } else {
                 // this is the original, COM_WRITE allows truncation but no 64 bit offsets
+                if (newLength > 0xFFFFFFFFL) {
+                    throw new SmbException("The server cannot set a file length of more than 32 bits");
+                }
                 final SmbComWriteResponse rsp = new SmbComWriteResponse(th.getConfig());
                 th.send(new SmbComWrite(th.getConfig(), fh.getFid(), (int) (newLength & 0xFFFFFFFFL), 0, this.tmp, 0, 0), rsp,
                         RequestParam.NO_RETRY);
