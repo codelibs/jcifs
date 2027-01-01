@@ -119,6 +119,26 @@ class SecurityDescriptorIT extends AbstractSmbIT {
     }
 
     @Test
+    @DisplayName("a lookup too large for one DCERPC fragment is answered")
+    void manySidsAreResolvedInOneLookup() throws Exception {
+        final CIFSContext context = server().context();
+        this.workDir = createWorkDir(context, server().share());
+        final SmbFile file = writeFile(this.workDir, "many.txt", "payload");
+        // a domain of its own, so that no earlier lookup has them cached
+        final long domain = System.nanoTime() & 0x7FFFFFFFL;
+        final SID[] sids = new SID[400];
+        sids[0] = new org.codelibs.jcifs.smb.impl.SID(EVERYONE);
+        for (int i = 1; i < sids.length; i++) {
+            sids[i] = new org.codelibs.jcifs.smb.impl.SID("S-1-5-21-" + domain + "-2-3-" + (1000 + i));
+        }
+
+        context.getSIDResolver().resolveSids(context, authority(file), sids);
+
+        assertEquals("Everyone", sids[0].getAccountName());
+        assertEquals(SID.SID_TYPE_UNKNOWN, sids[sids.length - 1].getType(), "the last SID of the request was not answered");
+    }
+
+    @Test
     @DisplayName("the owner and the group come back as SIDs")
     void ownerAndGroupComeBackAsSids() throws Exception {
         final CIFSContext context = server().context();

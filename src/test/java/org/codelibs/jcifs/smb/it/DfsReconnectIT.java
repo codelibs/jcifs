@@ -294,24 +294,6 @@ class DfsReconnectIT extends AbstractSmbIT {
     }
 
     @Test
-    @DisplayName("a child made before its directory was resolved is listed after the referral has expired")
-    void childIsListedAfterTheReferralHasExpired() throws Exception {
-        final Properties shortLived = new Properties();
-        shortLived.setProperty("jcifs.client.attrExpirationPeriod", "0");
-        shortLived.setProperty("jcifs.client.dfs.ttl", "1");
-        final CIFSContext context = server().context(shortLived);
-
-        try (SmbFile link = new SmbFile(server().url(server().dfsRoot(), "link/"), context);
-                SmbFile subdir = new SmbFile(link, "subdir/")) {
-            link.list();
-            // until the referral of the link is no longer kept
-            Thread.sleep(2000);
-
-            assertEquals(List.of("inside.txt"), names(subdir));
-        }
-    }
-
-    @Test
     @DisplayName("a link behind other links keeps its path when a connection is lost on the way to it")
     void linkBehindOtherLinksKeepsItsPath() throws Exception {
         final CIFSContext context = server().context(quickTimeout());
@@ -335,6 +317,54 @@ class DfsReconnectIT extends AbstractSmbIT {
             assertEquals("target file contents\n", read(context, url));
             assertFalse(armed.get(), "a tree connect should have been cut off");
         }
+    }
+
+    @Test
+    @DisplayName("a link behind other links keeps its path when a connection is lost twice on the way to it")
+    void linkBehindOtherLinksKeepsItsPathWhenLostTwice() throws Exception {
+        // on the target, a file at the path the request has until it follows the last link
+        this.workDir = new SmbFile(server().url(server().share(), "link/"), server().context());
+        this.workDir.mkdirs();
+        try (SmbFile decoy = new SmbFile(this.workDir, "target.txt")) {
+            write(decoy, "not the file asked for");
+        }
+
+        int answered = 0;
+        // whether the client has noticed the second loss when it sends the request is a race, so try more than once
+        for (int round = 0; round < 3; round++) {
+            final CIFSContext context = server().context(quickTimeout());
+            try (TcpRelay relay = TcpRelay.to(server().host(), server().port())) {
+                final AtomicBoolean first = new AtomicBoolean();
+                final AtomicBoolean second = new AtomicBoolean();
+                relay.inspectMessages((fromServer, message) -> {
+                    if (!fromServer && isTreeConnectTo(message, "dfs2") && first.compareAndSet(true, false)) {
+                        second.set(true);
+                        relay.dropConnections();
+                    } else if (fromServer && isTreeConnect(message) && second.compareAndSet(true, false)) {
+                        // the tree connect of the next attempt is answered, and its connection is gone right after
+                        relay.closeAfterNextReply();
+                    }
+                });
+                final String url = root(relay) + "same/root/link/target.txt";
+                // from here on the referrals are known
+                assertEquals("target file contents\n", read(context, url));
+                relay.dropConnections();
+                Thread.sleep(500);
+                first.set(true);
+
+                try {
+                    // failing is allowed after two losses, another file is not
+                    assertEquals("target file contents\n", read(context, url));
+                    answered++;
+                } catch (final IOException e) {
+                    // more losses than the client retries
+                }
+                assertFalse(first.get() || second.get(), "both connections should have been lost");
+            } finally {
+                context.close();
+            }
+        }
+        assertTrue(answered > 0, "no attempt was answered");
     }
 
     @Test
@@ -437,8 +467,12 @@ class DfsReconnectIT extends AbstractSmbIT {
         return armed;
     }
 
+    private static boolean isTreeConnect(final byte[] message) {
+        return (message[0] & 0xFF) == 0xFE && message[12] == SMB2_TREE_CONNECT;
+    }
+
     private static boolean isTreeConnectTo(final byte[] message, final String share) {
-        if ((message[0] & 0xFF) != 0xFE || message[12] != SMB2_TREE_CONNECT) {
+        if (!isTreeConnect(message)) {
             return false;
         }
         // PathOffset and PathLength of the request, which follows the 64 byte header

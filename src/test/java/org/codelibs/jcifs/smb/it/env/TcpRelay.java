@@ -70,6 +70,9 @@ public final class TcpRelay implements AutoCloseable {
 
     private final AtomicInteger accepted = new AtomicInteger();
 
+    /** How many of those connections have ended. */
+    private final AtomicInteger ended = new AtomicInteger();
+
     /** Guards {@link #holdingReplies}; pumps carrying server bytes wait on it while replies are held. */
     private final Object replyGate = new Object();
 
@@ -80,6 +83,9 @@ public final class TcpRelay implements AutoCloseable {
 
     /** Set while the next piece of server data is to be altered on its way through. */
     private final AtomicBoolean corruptNextReply = new AtomicBoolean();
+
+    /** Set while the connection is to be closed as soon as the next data from the server has been passed on. */
+    private final AtomicBoolean closeAfterNextReply = new AtomicBoolean();
 
     /** Sees, and may alter, each message of connections accepted while it is set. */
     private volatile BiConsumer<Boolean, byte[]> inspector;
@@ -136,6 +142,14 @@ public final class TcpRelay implements AutoCloseable {
     }
 
     /**
+     * @return how many connections through this relay are still open, so a test can tell whether a client closed one
+     *         it gave up on
+     */
+    public int openConnections() {
+        return this.accepted.get() - this.ended.get();
+    }
+
+    /**
      * Closes every connection currently relayed, in both directions.
      *
      * <p>
@@ -180,6 +194,16 @@ public final class TcpRelay implements AutoCloseable {
     }
 
     /**
+     * @return whether replies are being held, which after {@link #holdRepliesAfter(int)} says the client has been sent
+     *         the first part of one
+     */
+    public boolean isHoldingReplies() {
+        synchronized (this.replyGate) {
+            return this.holdingReplies;
+        }
+    }
+
+    /**
      * Passes on everything held back by {@link #holdReplies()}, in order, and stops holding.
      */
     public void releaseReplies() {
@@ -209,6 +233,14 @@ public final class TcpRelay implements AutoCloseable {
     }
 
     /**
+     * Closes the connection right after the next data the server sends has been passed on, so that the client has the
+     * whole reply and then the end of the connection, with nothing in between.
+     */
+    public void closeAfterNextReply() {
+        this.closeAfterNextReply.set(true);
+    }
+
+    /**
      * Hands every message of connections made from now on to the given consumer before passing it on. The first
      * argument says whether the server sent it, the second is the message without its 4 byte session header; what the
      * consumer leaves in the array is what gets forwarded.
@@ -234,9 +266,10 @@ public final class TcpRelay implements AutoCloseable {
             try {
                 client = this.listener.accept();
                 server = new Socket(this.targetHost, this.targetPort);
-                this.accepted.incrementAndGet();
                 this.relayed.add(client);
                 this.relayed.add(server);
+                // counted once it can be dropped
+                this.accepted.incrementAndGet();
                 pump(client, server, false);
                 pump(server, client, true);
             } catch (final IOException e) {
@@ -261,7 +294,7 @@ public final class TcpRelay implements AutoCloseable {
                 final OutputStream out = to.getOutputStream();
                 final BiConsumer<Boolean, byte[]> messages = this.inspector;
                 if (messages != null) {
-                    pumpMessages(new DataInputStream(in), out, carriesReplies, messages);
+                    pumpMessages(new DataInputStream(in), to, carriesReplies, messages);
                     return;
                 }
                 int read;
@@ -283,8 +316,17 @@ public final class TcpRelay implements AutoCloseable {
                             awaitReplyRelease();
                         }
                     }
+                    // decided before the client can see the reply, so that arming it then concerns the next one.
+                    // An interim reply is not the answer, which is still to come
+                    final boolean last =
+                            carriesReplies && !isLoneInterimReply(buffer, read) && this.closeAfterNextReply.compareAndSet(true, false);
                     out.write(buffer, sent, read - sent);
                     out.flush();
+                    if (last) {
+                        // an orderly end rather than a reset, which could take the reply with it
+                        to.shutdownOutput();
+                        return;
+                    }
                 }
             } catch (final IOException e) {
                 log.trace("Relayed connection ended", e);
@@ -293,14 +335,19 @@ public final class TcpRelay implements AutoCloseable {
             } finally {
                 closeQuietly(from);
                 closeQuietly(to);
+                // counted on the client's side only, so once for each connection
+                if (!carriesReplies) {
+                    this.ended.incrementAndGet();
+                }
             }
         }, "smb-it-relay-pump-" + port());
         pumping.setDaemon(true);
         pumping.start();
     }
 
-    private void pumpMessages(final DataInputStream in, final OutputStream out, final boolean carriesReplies,
+    private void pumpMessages(final DataInputStream in, final Socket to, final boolean carriesReplies,
             final BiConsumer<Boolean, byte[]> messages) throws IOException, InterruptedException {
+        final OutputStream out = to.getOutputStream();
         while (true) {
             final int header;
             try {
@@ -320,8 +367,14 @@ public final class TcpRelay implements AutoCloseable {
             if (carriesReplies) {
                 awaitReplyRelease();
             }
+            final boolean last =
+                    carriesReplies && !isLoneInterimReply(framed, framed.length) && this.closeAfterNextReply.compareAndSet(true, false);
             out.write(framed);
             out.flush();
+            if (last) {
+                to.shutdownOutput();
+                return;
+            }
         }
     }
 
