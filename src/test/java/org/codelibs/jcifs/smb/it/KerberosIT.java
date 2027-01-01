@@ -125,7 +125,7 @@ class KerberosIT extends AbstractSmbIT {
     @Test
     @DisplayName("the domain controller refuses a password logon, so the other tests can only use a ticket")
     void passwordLogonIsRefused() throws Exception {
-        final CIFSContext context = server().context().withCredentials(new NtlmPasswordAuthenticator(REALM, USER, PASSWORD));
+        final CIFSContext context = context(new Properties()).withCredentials(new NtlmPasswordAuthenticator(REALM, USER, PASSWORD));
 
         try (SmbFile share = new SmbFile(url(domainController.getHost(), port(), "share"), context)) {
             // STATUS_NTLM_BLOCKED
@@ -154,10 +154,7 @@ class KerberosIT extends AbstractSmbIT {
     @Test
     @DisplayName("the first SMB1 logon fails when the signature of its reply is wrong")
     void alteredSmb1LogonReplyIsRefused() throws Exception {
-        final Properties props = new Properties();
-        // looking for a DFS namespace logs on first, and passes over a failure of it
-        props.setProperty("jcifs.client.dfs.disabled", "true");
-        final CIFSContext context = context("SMB1", props);
+        final CIFSContext context = context("SMB1", new Properties());
 
         try (TcpRelay relay = TcpRelay.to(domainController.getHost(), port())) {
             final AtomicBoolean armed = new AtomicBoolean(true);
@@ -196,7 +193,16 @@ class KerberosIT extends AbstractSmbIT {
         props.setProperty("jcifs.client.minVersion", dialect);
         props.setProperty("jcifs.client.maxVersion", dialect);
         props.setProperty("jcifs.client.signingEnforced", "true");
-        return server().context(props).withCredentials(new Kerb5Authenticator(subject));
+        return context(props).withCredentials(new Kerb5Authenticator(subject));
+    }
+
+    /*
+     * Without DFS: domain DFS is not tested here, looking the realm up as a domain waits for NetBIOS in vain, and that
+     * lookup logs on first and passes over a failure of it.
+     */
+    private static CIFSContext context(final Properties props) throws Exception {
+        props.setProperty("jcifs.client.dfs.disabled", "true");
+        return server().context(props);
     }
 
     private static void roundTrip(final CIFSContext context, final String share) throws Exception {
