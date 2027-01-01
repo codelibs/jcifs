@@ -123,13 +123,16 @@ class SmbFileChangeTimeTest {
     }
 
     @Test
-    @DisplayName("SMB2: the attributes a close reports after the query are the ones kept")
+    @DisplayName("SMB2: the attributes a close reports after the query are kept, the creation time of the open is")
     void smb2CloseResponse() throws Exception {
         when(this.tree.isSMB2()).thenReturn(true);
         final Smb2CloseResponse close = mock(Smb2CloseResponse.class);
         when(close.getCloseFlags()).thenReturn(Smb2CloseResponse.SMB2_CLOSE_FLAG_POSTQUERY_ATTIB);
         stubTimes(close);
+        // what Samba 4.15 reports on the close once a client has set the creation time
+        when(close.getCreateTime()).thenReturn(CREATE_TIME - 1000L);
         final Smb2CreateResponse create = mock(Smb2CreateResponse.class);
+        when(create.getCreateTime()).thenReturn(CREATE_TIME);
         doAnswer(invocation -> {
             final Smb2CreateRequest request = invocation.getArgument(0);
             request.getNext().setResponse(close);
