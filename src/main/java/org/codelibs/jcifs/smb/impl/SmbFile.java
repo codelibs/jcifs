@@ -1565,6 +1565,15 @@ public class SmbFile extends URLConnection implements SmbResource, SmbConstants 
         close();
     }
 
+    /**
+     * A link leads into another share, or a folder of one, and deleting it here would delete what is there.
+     */
+    private void refuseToDeleteThroughALink() throws SmbException {
+        if (this.fileLocator.isRootOrShare() || this.fileLocator.isDfsLink()) {
+            throw new SmbException("Cannot delete through a DFS link: the delete would remove what the link leads to");
+        }
+    }
+
     private void deleteExisting() throws CIFSException {
         if (this.fileLocator.isRootOrShare()) {
             throw new SmbException("Invalid operation for workgroups, servers, or shares");
@@ -1574,6 +1583,8 @@ public class SmbFile extends URLConnection implements SmbResource, SmbConstants 
             if (!exists()) {
                 throw new SmbException(NtStatus.NT_STATUS_OBJECT_NAME_NOT_FOUND, null);
             }
+            // exists() has followed a link the name may be
+            refuseToDeleteThroughALink();
 
             if ((this.attributes & ATTR_READONLY) != 0) {
                 setReadWrite();
@@ -1598,6 +1609,8 @@ public class SmbFile extends URLConnection implements SmbResource, SmbConstants 
 
                 try (CloseableIterator<SmbResource> it =
                         SmbEnumerationUtil.doEnum(this, "*", ATTR_DIRECTORY | ATTR_HIDDEN | ATTR_SYSTEM, null, null)) {
+                    // A listed entry exists without having been opened: only now is it seen to be a link
+                    refuseToDeleteThroughALink();
                     while (it.hasNext()) {
                         try (SmbResource r = it.next()) {
                             try {

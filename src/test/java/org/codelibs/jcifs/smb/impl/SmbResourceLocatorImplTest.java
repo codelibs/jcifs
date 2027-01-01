@@ -518,4 +518,27 @@ class SmbResourceLocatorImplTest {
         assertEquals("\\x", location.getUNCPath());
         assertEquals("there", location.getShare());
     }
+
+    @Test
+    @DisplayName("a name that a referral consumes whole is marked as a link, one with something behind the link is not")
+    void onlyTheLinkItselfIsMarkedAsALink() throws Exception {
+        final DfsReferralData dr = mock(DfsReferralData.class);
+        when(dr.getPathConsumed()).thenReturn("\\link".length());
+        // a link to a folder of a share: the path it leads to is not the root of the share
+        when(dr.getPath()).thenReturn("folder");
+        when(dr.getShare()).thenReturn("there");
+
+        for (final String url : new String[] { "smb://server/root/link", "smb://server/root/link/" }) {
+            final SmbResourceLocatorImpl link = locator(url);
+            link.getUNCPath();
+            link.handleDFSReferral(dr, null);
+            assertTrue(link.isDfsLink(), url);
+            assertTrue(link.clone().isDfsLink(), url);
+        }
+
+        final SmbResourceLocatorImpl below = locator("smb://server/root/link/x");
+        below.getUNCPath();
+        below.handleDFSReferral(dr, null);
+        assertFalse(below.isDfsLink());
+    }
 }

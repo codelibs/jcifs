@@ -63,6 +63,8 @@ class SmbResourceLocatorImpl implements SmbResourceLocatorInternal, Cloneable {
 
     private String unc; // Initially null; set by getUncPath; never ends with '/'
     private String uncBeforeDfsReferal;
+    /** Set once a referral has consumed the whole name: it is then the name of a DFS link itself. */
+    private boolean dfsLink;
     private String canon; // Initially null; set by getUncPath; dir must end with '/'
     private String share; // Can be null
 
@@ -93,6 +95,7 @@ class SmbResourceLocatorImpl implements SmbResourceLocatorInternal, Cloneable {
         loc.canon = this.canon;
         loc.share = this.share;
         loc.dfsReferral = this.dfsReferral;
+        loc.dfsLink = this.dfsLink;
         loc.unc = this.unc;
         if (this.addresses != null) {
             loc.addresses = new UniAddress[this.addresses.length];
@@ -550,6 +553,10 @@ class SmbResourceLocatorImpl implements SmbResourceLocatorInternal, Cloneable {
         return getShare() == null && getUNCPath().length() <= 1;
     }
 
+    boolean isDfsLink() {
+        return this.dfsLink;
+    }
+
     boolean isRootOrShare() {
         // length == 0 should not happen
         return getUNCPath().length() <= 1;
@@ -797,6 +804,7 @@ class SmbResourceLocatorImpl implements SmbResourceLocatorInternal, Cloneable {
         if (dunc.equals("") || dunc.equals("\\")) {
             dunc = "\\";
             this.type = SmbConstants.TYPE_SHARE;
+            this.dfsLink = true;
         }
         if (!dr.getPath().isEmpty()) {
             dunc = "\\" + dr.getPath() + dunc;
