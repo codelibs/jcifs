@@ -128,6 +128,12 @@ abstract class LegacySambaIT extends AbstractSmbIT {
      */
     static void runClient(final Class<?> client, final String profile, final List<String> vmOptions, final String... args)
             throws Exception {
+        runClientAt(samba.getHost() + ":" + samba.getMappedPort(445), client, profile, vmOptions, args);
+    }
+
+    /** As {@link #runClient}, against a server named as host:port. */
+    static void runClientAt(final String address, final Class<?> client, final String profile, final List<String> vmOptions,
+            final String... args) throws Exception {
         final List<String> command = new ArrayList<>();
         command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
         command.add("-cp");
@@ -149,7 +155,7 @@ abstract class LegacySambaIT extends AbstractSmbIT {
         }
         command.addAll(vmOptions);
         command.add(client.getName());
-        command.add(samba.getHost() + ":" + samba.getMappedPort(445));
+        command.add(address);
         command.add(server().share());
         command.add(server().user());
         command.add(server().password());

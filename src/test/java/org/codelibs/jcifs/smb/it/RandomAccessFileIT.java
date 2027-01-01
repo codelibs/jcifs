@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -32,6 +33,8 @@ import org.codelibs.jcifs.smb.impl.SmbEndOfFileException;
 import org.codelibs.jcifs.smb.impl.SmbFile;
 import org.codelibs.jcifs.smb.impl.SmbRandomAccessFile;
 import org.codelibs.jcifs.smb.it.env.DialectMatrix;
+import org.codelibs.jcifs.smb.it.env.RequiresBackend;
+import org.codelibs.jcifs.smb.it.env.SmbBackend;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
@@ -243,6 +246,41 @@ class RandomAccessFileIT extends AbstractSmbIT {
             assertArrayEquals(expected.toByteArray(), written);
             raf.seek(0);
             assertEquals(text, raf.readUTF());
+        }
+    }
+
+    @Test
+    @RequiresBackend(SmbBackend.SAMBA) // NTFS fills the 4 GiB with zeros before such a write: 25 s and more
+    @DisplayName("data beyond 4 GiB is written and read back")
+    void offsetsBeyondFourGibibytes() throws Exception {
+        final CIFSContext context = server().context();
+        this.workDir = createWorkDir(context, server().share());
+        final SmbFile file = writeFile(this.workDir, "large.bin", "");
+        final long offset = (1L << 32) + 12345;
+        final byte[] data = "beyond the 32-bit offsets".getBytes(StandardCharsets.UTF_8);
+        final byte[] read = new byte[data.length];
+
+        try (SmbRandomAccessFile raf = file.openRandomAccess("rw")) {
+            raf.seek(offset);
+            raf.write(data);
+            raf.seek(offset);
+            raf.readFully(read);
+            assertArrayEquals(data, read);
+            // an offset cut to 32 bits would have written here
+            raf.seek(offset - (1L << 32));
+            raf.readFully(read);
+            assertArrayEquals(new byte[data.length], read);
+        }
+
+        try (SmbFile reopened = new SmbFile(this.workDir, "large.bin")) {
+            assertEquals(offset + data.length, reopened.length());
+            final SmbFile[] listed = this.workDir.listFiles();
+            assertEquals(1, listed.length);
+            assertEquals(offset + data.length, listed[0].length(), "the size a directory listing carries");
+            try (InputStream in = reopened.getInputStream()) {
+                in.skipNBytes(offset);
+                assertArrayEquals(data, in.readAllBytes());
+            }
         }
     }
 }

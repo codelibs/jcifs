@@ -58,6 +58,9 @@ class LegacyRandomAccessIT extends LegacySambaIT {
     /** 65535 bytes of modified UTF-8, the most writeUTF can write, and more than one reply carries. */
     private static final String LONGEST = "\u00e9".repeat(32767) + "z";
 
+    /** An offset that does not fit in 32 bits. */
+    private static final long LARGE_OFFSET = (1L << 32) + 12345;
+
     @ParameterizedTest
     @ValueSource(strings = { DEFAULTS, SIGNED, NO_EXTENDED_SECURITY })
     @DisplayName("every typed value is written as DataOutput defines it and read back")
@@ -159,6 +162,16 @@ class LegacyRandomAccessIT extends LegacySambaIT {
                 "largeBuffers", directory);
 
         assertEquals(sha256(content()), serverSha256(directory + "/large.bin"));
+    }
+
+    @Test
+    @DisplayName("data beyond 4 GiB is written and read back")
+    void offsetsBeyondFourGibibytes() throws Exception {
+        final String directory = newDirectory();
+
+        runClient(Client.class, DEFAULTS, List.of(), "largeOffsets", directory);
+
+        assertEquals(String.valueOf(LARGE_OFFSET + 5), shell("stat -c %s /srv/share/" + directory + "/large.bin").trim());
     }
 
     private static void writeValues(final DataOutput out) throws IOException {
@@ -352,6 +365,22 @@ class LegacyRandomAccessIT extends LegacySambaIT {
                     raf.file.seek(123_457);
                     assertEquals(new DataInputStream(new ByteArrayInputStream(content, 123_457, 8)).readLong(), raf.file.readLong());
                     assertEquals(123_465, raf.file.getFilePointer());
+                }
+            }
+            case "largeOffsets" -> {
+                final byte[] data = "large".getBytes(StandardCharsets.US_ASCII);
+                final byte[] read = new byte[data.length];
+                try (Closing raf = new Closing(new SmbRandomAccessFile(new SmbFile(directory + "large.bin", auth), "rw"))) {
+                    raf.file.seek(LARGE_OFFSET);
+                    raf.file.write(data);
+                    assertEquals(LARGE_OFFSET + data.length, raf.file.length());
+                    raf.file.seek(LARGE_OFFSET);
+                    raf.file.readFully(read);
+                    assertArrayEquals(data, read);
+                    // an offset cut to 32 bits would have written here
+                    raf.file.seek(LARGE_OFFSET - (1L << 32));
+                    raf.file.readFully(read);
+                    assertArrayEquals(new byte[data.length], read);
                 }
             }
             default -> throw new IllegalArgumentException(scenario);
