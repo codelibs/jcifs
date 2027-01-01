@@ -109,6 +109,28 @@ class Smb1DirectoryListingIT extends AbstractSmbIT {
         Config.setProperties(SAVED);
     }
 
+    @Test
+    @DisplayName("a file the legacy client has open for writing can be written after the connection was lost")
+    void legacyRandomAccessFileWritesAfterAReconnect() throws Exception {
+        final String url = directoryUrl();
+        createFiles(url, 0, 0);
+        final SmbFile written = new SmbFile(url + "written.txt", new NtlmPasswordAuthentication("", server().user(), server().password()));
+        final SmbRandomAccessFile file = new SmbRandomAccessFile(written, "rw");
+        file.write("before".getBytes(StandardCharsets.UTF_8));
+
+        written.tree.session.transport.disconnect(true);
+
+        file.write(" and after".getBytes(StandardCharsets.UTF_8));
+        written.tree.session.transport.disconnect(true);
+        file.setLength(16);
+        written.tree.session.transport.disconnect(true);
+        final byte[] read = new byte[16];
+        file.seek(0);
+        file.readFully(read);
+        file.close();
+        assertEquals("before and after", new String(read, StandardCharsets.UTF_8));
+    }
+
     @ParameterizedTest
     @CsvSource({ "jcifs.client.listSize, 2048", "jcifs.client.listSize, 65636", "jcifs.client.listCount, 1",
             "jcifs.client.listCount, 65536" })
