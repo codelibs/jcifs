@@ -399,7 +399,9 @@ public class DfsImpl implements DfsResolver {
         DfsReferralDataInternal r = start;
         do {
             r = start.next();
-            final String refPath = dr.getPath() != null ? '\\' + dr.getPath() : "";
+            // a link to the root of another namespace has no path: a separator in its place would be a character that
+            // the next referral does not consume
+            final String refPath = dr.getPath() != null && !dr.getPath().isEmpty() ? '\\' + dr.getPath() : "";
             final String nextPath = refPath + (path != null ? path.substring(r.getPathConsumed()) : "");
             if (log.isDebugEnabled()) {
                 log.debug(String.format("Intermediate referral, server %s share %s refPath %s origPath %s nextPath %s", r.getServer(),

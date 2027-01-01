@@ -16,6 +16,7 @@
 package org.codelibs.jcifs.smb.impl;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -43,6 +44,7 @@ import org.codelibs.jcifs.smb.Credentials;
 import org.codelibs.jcifs.smb.SmbTransportPool;
 import org.codelibs.jcifs.smb.internal.dfs.DfsReferralDataImpl;
 import org.codelibs.jcifs.smb.internal.dfs.DfsReferralDataInternal;
+import org.codelibs.jcifs.smb.internal.dfs.Referral;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -287,6 +289,27 @@ class DfsImplTest {
         assertSame(root, dfsImpl.resolve(mockContext, "fileserver", "dfs", "\\other"));
         // and the root itself is asked of the server in the URL, which need not be able to reach the name in the referral
         assertNull(dfsImpl.resolve(mockContext, "fileserver", "dfs", "\\"));
+    }
+
+    /** A referral as a server's answer for {@code reqPath} makes it, with {@code node} as its target. */
+    private static DfsReferralDataImpl referral(final String node, final String reqPath) {
+        final Referral answer = mock(Referral.class);
+        when(answer.getNode()).thenReturn(node);
+        return DfsReferralDataImpl.fromReferral(answer, reqPath, System.currentTimeMillis() + 300_000, reqPath.length());
+    }
+
+    @Test
+    @DisplayName("a link into another namespace consumes the link alone, also with that namespace's root referral cached")
+    void interlinkConsumesTheLinkAlone() throws SmbAuthException {
+        // (as an access to a symbolic link in that root leaves it)
+        dfsImpl.cache(mockContext, "\\server\\dfs2\\sym", referral("\\server\\dfs2", "\\server\\dfs2"));
+        final DfsReferralDataImpl interlink = referral("\\server\\dfs2", "\\server\\dfs\\interlink");
+        interlink.intermediate();
+        dfsImpl.cache(mockContext, "\\server\\dfs\\interlink", interlink);
+
+        for (final String path : new String[] { "\\interlink", "\\interlink\\", "\\interlink\\file.txt" }) {
+            assertEquals("\\interlink".length(), dfsImpl.resolve(mockContext, "server", "dfs", path).getPathConsumed(), path);
+        }
     }
 
     @Nested
