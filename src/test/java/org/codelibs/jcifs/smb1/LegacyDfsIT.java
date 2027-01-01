@@ -17,6 +17,7 @@ package org.codelibs.jcifs.smb1;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.InputStream;
@@ -55,6 +56,12 @@ class LegacyDfsIT extends LegacySambaIT {
         run(DEFAULTS, "en", "below");
     }
 
+    @Test
+    @DisplayName("deleting a DFS link taken from a listing leaves what it leads to")
+    void listedLinkIsNotDeletedThrough() throws Exception {
+        run(DEFAULTS, "en", "listed");
+    }
+
     private static void run(final String profile, final String language, final String scenario) throws Exception {
         final String marker = "legacy-dfs-" + System.nanoTime();
         for (final String share : List.of("share", "users")) {
@@ -77,6 +84,8 @@ class LegacyDfsIT extends LegacySambaIT {
                 final NtlmPasswordAuthentication auth = new NtlmPasswordAuthentication("", args[2], args[3]);
                 if ("links".equals(args[4])) {
                     links("smb1://" + args[0] + "/", auth, args[5]);
+                } else if ("listed".equals(args[4])) {
+                    listed("smb1://" + args[0] + "/", auth, args[5]);
                 } else {
                     below("smb1://" + args[0] + "/dfs/link/" + args[5] + "-share/", auth);
                 }
@@ -101,6 +110,17 @@ class LegacyDfsIT extends LegacySambaIT {
                 assertNotNull(root.getDfsPath(), "no referral was followed for " + root.getPath());
                 assertTrue(root.getDfsPath().contains("/" + path[1] + "/"), root.getDfsPath());
             }
+        }
+
+        private static void listed(final String server, final NtlmPasswordAuthentication auth, final String marker) throws Exception {
+            // an entry of a listing is not asked for its attributes again, so nothing has followed the link yet
+            final SmbFile link = Arrays.stream(new SmbFile(server + "dfs/", auth).listFiles())
+                    .filter(file -> "link/".equalsIgnoreCase(file.getName()))
+                    .findFirst()
+                    .orElseThrow();
+            final SmbException e = assertThrows(SmbException.class, link::delete);
+            assertTrue(e.getMessage().contains("Cannot delete through a DFS link"), e.toString());
+            assertTrue(new SmbFile(server + "share/" + marker + "-share/INDEX.txt", auth).exists());
         }
 
         private static void below(final String directory, final NtlmPasswordAuthentication auth) throws Exception {
