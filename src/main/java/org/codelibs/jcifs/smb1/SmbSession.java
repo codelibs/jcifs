@@ -298,8 +298,13 @@ public final class SmbSession {
      * The reply that completes a login has to have verified. The transport lets one through that did not when its status
      * asks for more processing, as a reply in the middle of a login may.
      */
-    private static void checkLoginReplyVerified(final SmbComSessionSetupAndXResponse response) throws SmbException {
+    private void checkLoginReplyVerified(final SmbComSessionSetupAndXResponse response) throws SmbException {
         if (response.verifyFailed) {
+            // the server may sign from this reply on, and a connection that did not get the key is of no further use
+            try {
+                transport.disconnect(true);
+            } catch (final IOException ioe) {}
+            uid = 0;
             throw new SmbException("Signature verification failed.");
         }
     }
@@ -450,6 +455,8 @@ public final class SmbSession {
                                 final byte[] signingKey = nctx.getSigningKey();
                                 if (signingKey != null) {
                                     request.digest = new SigningDigest(signingKey, true);
+                                    // the reply to this request is the first one the server signs with the key
+                                    response.digest = request.digest;
                                 }
                             }
 

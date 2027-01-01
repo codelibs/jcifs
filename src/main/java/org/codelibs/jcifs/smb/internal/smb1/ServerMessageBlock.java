@@ -1269,8 +1269,8 @@ public abstract class ServerMessageBlock implements CommonServerMessageBlockRequ
         this.length = len;
 
         if (isRetainPayload()) {
-            final byte[] payload = new byte[len];
-            System.arraycopy(buffer, 4, payload, 0, len);
+            final byte[] payload = new byte[getSignedLength(len)];
+            System.arraycopy(buffer, 4, payload, 0, payload.length);
             setRawPayload(payload);
         }
 

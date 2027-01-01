@@ -2326,13 +2326,25 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
      * enforces signing by configuration, and where it asks for extended security and either the server requires signing,
      * or signing is forced for the connection, as for IPC$, and the server offers it. A server that offers none signs
      * nothing, with signing merely available neither does one, and Samba signs nothing for a session set up without
-     * extended security, even where it requires signing. The reply to the request that first brings the key to the
-     * connection is not held to it either.
+     * extended security, even where it requires signing. The reply to the extended security session setup that first
+     * brings the key to the connection is the first one a server signs with it, and is held to it alike.
      */
     private boolean isSmb1ReplySigned(final SMBSigningDigest requestDigest) throws SmbException {
-        if (requestDigest == null || requestDigest != this.digest) {
-            return false;
-        }
+        return requestDigest != null && requestDigest == this.digest && isSmb1SigningHeld();
+    }
+
+    /*
+     * Whether the request is the extended security session setup that brings the first key to the connection.
+     */
+    private boolean bringsSmb1Key(final CommonServerMessageBlockRequest request) {
+        return this.digest == null && request.getDigest() != null && request instanceof final SmbComSessionSetupAndX setup
+                && setup.carriesSecurityBlob();
+    }
+
+    /**
+     * Whether SMB1 replies on this connection are held to their signatures once there is a key.
+     */
+    boolean isSmb1SigningHeld() throws SmbException {
         if (getContext().getConfig().isSigningEnforced()) {
             return true;
         }
@@ -2358,7 +2370,9 @@ class SmbTransportImpl extends Transport implements SmbTransportInternal, SmbCon
 
         if (response != null) {
             request.setResponse(response); /* needed by sign */
-            response.setDigest(this.smb2 || isSmb1ReplySigned(request.getDigest()) ? request.getDigest() : null);
+            response.setDigest(this.smb2 || isSmb1ReplySigned(request.getDigest()) || bringsSmb1Key(request) && isSmb1SigningHeld()
+                    ? request.getDigest()
+                    : null);
         }
 
         try {

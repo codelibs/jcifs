@@ -610,10 +610,12 @@ public class SmbTransport extends Transport implements SmbConstants {
              * checkStatus() fails one that did not verify unless its status fails the
              * call anyway.
              */
-            if (digest != null) {
+            // a reply has a digest of its own where the connection does not have the key yet
+            final SigningDigest signing = resp.digest != null ? resp.digest : digest;
+            if (signing != null) {
                 // kept from one message of a transaction reply to the next
                 final boolean failedBefore = resp.verifyFailed;
-                digest.verify(BUF, 4, resp);
+                signing.verify(BUF, 4, resp);
                 resp.verifyFailed |= failedBefore;
             }
 

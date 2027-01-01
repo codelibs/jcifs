@@ -868,6 +868,29 @@ final class SmbSessionImpl implements SmbSessionInternal {
         }
     }
 
+    /*
+     * The reply that completes the first logon of a connection is the first one the server signs, and with SPNEGO the key
+     * is only established by what that reply carries, so it is verified here rather than as it is received.
+     */
+    private void verifyFirstSignedReply(final SmbTransportImpl trans, final SMB1SigningDigest digest,
+            final SmbComSessionSetupAndXResponse response) throws SmbException {
+        final byte[] reply = response.getRawPayload();
+        if (reply == null || !trans.isSmb1SigningHeld()) {
+            return;
+        }
+        // the request that the reply answers took sequence number 0
+        response.setSignSeq(1);
+        if (digest.verify(reply, 0, reply.length, 0, response)) {
+            try {
+                trans.disconnect(true);
+            } catch (final IOException e) {
+                log.debug("Failed to disconnect transport", e);
+            }
+            setUid(0);
+            throw new SMBSignatureValidationException("Signature verification failed.");
+        }
+    }
+
     /**
      * The reply that completes a login has to have verified. The transport lets one through that did not when its status
      * asks for more processing, as a reply in the middle of a login may.
@@ -1069,6 +1092,10 @@ final class SmbSessionImpl implements SmbSessionInternal {
                     response.setExtendedSecurity(true);
                     request.setUid(getUid());
                     setUid(0);
+                    if (request.getDigest() == null) {
+                        // the key may be known only once this reply has been read, which is when it can be verified
+                        response.retainPayload();
+                    }
 
                     try {
                         trans.send(request, response);
@@ -1132,7 +1159,9 @@ final class SmbSessionImpl implements SmbSessionInternal {
                     } else if (!anonymous && isSignatureSetupRequired()) {
                         byte[] signingKey = ctx.getSigningKey();
                         if (signingKey != null && response != null) {
-                            setDigest(new SMB1SigningDigest(signingKey, 2));
+                            final SMB1SigningDigest digest = new SMB1SigningDigest(signingKey, 2);
+                            verifyFirstSignedReply(trans, digest, response);
+                            setDigest(digest);
                         } else if (trans.getContext().getConfig().isSigningEnabled()) {
                             throw new SmbException("Signing required but no session key available");
                         }
