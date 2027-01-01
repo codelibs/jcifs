@@ -31,6 +31,7 @@ import java.util.Locale;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.DialectVersion;
@@ -319,11 +320,11 @@ class DfsReconnectIT extends AbstractSmbIT {
             relay.dropConnections();
             // the client notices on its reader thread; a request sent before that does not connect again this way
             Thread.sleep(500);
-            final AtomicBoolean armed = dropAtTreeConnect(relay, "dfs2");
-            armed.set(true);
+            final AtomicInteger cuts = dropAtTreeConnects(relay, "dfs2");
+            cuts.set(2);
 
             assertEquals("target file contents\n", read(context, url));
-            assertFalse(armed.get(), "a tree connect should have been cut off");
+            assertTrue(cuts.get() < 2, "a tree connect should have been cut off");
         }
     }
 
@@ -344,10 +345,11 @@ class DfsReconnectIT extends AbstractSmbIT {
         for (int round = 0; round < 20 && answered < 3; round++) {
             final CIFSContext context = server().context(quickTimeout());
             try (TcpRelay relay = relay()) {
-                final AtomicBoolean first = new AtomicBoolean();
+                final AtomicInteger first = new AtomicInteger();
                 final AtomicBoolean second = new AtomicBoolean();
                 relay.inspectMessages((fromServer, message) -> {
-                    if (!fromServer && isTreeConnectTo(message, "dfs2") && first.compareAndSet(true, false)) {
+                    if (!fromServer && first.get() > 0 && isTreeConnectTo(message, "dfs2")) {
+                        first.decrementAndGet();
                         second.set(true);
                         relay.dropConnections();
                     } else if (fromServer && isTreeConnect(message) && second.compareAndSet(true, false)) {
@@ -360,7 +362,8 @@ class DfsReconnectIT extends AbstractSmbIT {
                 assertEquals("target file contents\n", read(context, url));
                 relay.dropConnections();
                 Thread.sleep(500);
-                first.set(true);
+                // a lost tree connect may be made once more at once, and then it takes two for the request to be sent again
+                first.set(2);
 
                 try {
                     // failing is allowed after two losses, another file is not
@@ -370,7 +373,7 @@ class DfsReconnectIT extends AbstractSmbIT {
                     // more losses than the client retries; any other failure, such as a wrong path, is a defect
                     assertTrue(isLostConnection(e), () -> "failed for another reason: " + e);
                 }
-                assertFalse(first.get() || second.get(), "both connections should have been lost");
+                assertFalse(first.get() == 2 || second.get(), "both connections should have been lost");
             } finally {
                 context.close();
             }
@@ -403,11 +406,11 @@ class DfsReconnectIT extends AbstractSmbIT {
             write(named, "the file asked for");
 
             try (TcpRelay relay = relay(); SmbFile file = new SmbFile(root(relay) + "link/" + name, context)) {
-                final AtomicBoolean armed = dropAtTreeConnect(relay, server().share());
-                armed.set(true);
+                final AtomicInteger cuts = dropAtTreeConnects(relay, server().share());
+                cuts.set(2);
 
                 file.delete();
-                assertFalse(armed.get(), "the tree connect should have been cut off");
+                assertTrue(cuts.get() < 2, "a tree connect should have been cut off");
             }
 
             assertTrue(other.exists(), "the other file should be left");
@@ -480,18 +483,24 @@ class DfsReconnectIT extends AbstractSmbIT {
     private static Properties quickTimeout() {
         final Properties properties = new Properties();
         properties.setProperty("jcifs.client.responseTimeout", "3000");
+        // room for a request to be sent again after two losses
+        properties.setProperty("jcifs.client.maxRequestRetries", "3");
         return properties;
     }
 
-    /** Once armed, cuts the relay's connections as that share is connected to. */
-    private static AtomicBoolean dropAtTreeConnect(final TcpRelay relay, final String share) {
-        final AtomicBoolean armed = new AtomicBoolean();
+    /**
+     * Cuts the relay's connections at as many tree connects to that share as the returned count is set to. A lost tree
+     * connect may be made once more at once, and then it takes two in a row for the request to be sent again.
+     */
+    private static AtomicInteger dropAtTreeConnects(final TcpRelay relay, final String share) {
+        final AtomicInteger cuts = new AtomicInteger();
         relay.inspectMessages((fromServer, message) -> {
-            if (!fromServer && isTreeConnectTo(message, share) && armed.compareAndSet(true, false)) {
+            if (!fromServer && cuts.get() > 0 && isTreeConnectTo(message, share)) {
+                cuts.decrementAndGet();
                 relay.dropConnections();
             }
         });
-        return armed;
+        return cuts;
     }
 
     private static boolean isTreeConnect(final byte[] message) {
