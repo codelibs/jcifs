@@ -40,6 +40,7 @@ import org.codelibs.jcifs.smb.it.env.RequiresBackend;
 import org.codelibs.jcifs.smb.it.env.RequiresDialect;
 import org.codelibs.jcifs.smb.it.env.SmbBackend;
 import org.codelibs.jcifs.smb.it.env.TcpRelay;
+import org.codelibs.jcifs.smb.util.transport.TransportException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -366,7 +367,8 @@ class DfsReconnectIT extends AbstractSmbIT {
                     assertEquals("target file contents\n", read(context, url));
                     answered++;
                 } catch (final IOException e) {
-                    // more losses than the client retries
+                    // more losses than the client retries; any other failure, such as a wrong path, is a defect
+                    assertTrue(isLostConnection(e), () -> "failed for another reason: " + e);
                 }
                 assertFalse(first.get() || second.get(), "both connections should have been lost");
             } finally {
@@ -374,6 +376,16 @@ class DfsReconnectIT extends AbstractSmbIT {
             }
         }
         assertTrue(answered > 0, "no attempt was answered");
+    }
+
+    /** A failed referral is wrapped, so the whole chain is looked at. */
+    private static boolean isLostConnection(final Throwable failure) {
+        for (Throwable t = failure; t != null; t = t.getCause()) {
+            if (t instanceof TransportException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Test
