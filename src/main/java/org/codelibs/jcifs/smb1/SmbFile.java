@@ -803,6 +803,10 @@ public class SmbFile extends URLConnection implements SmbConstants {
         }
     }
 
+    void clearAttributeCache() {
+        attrExpiration = sizeExpiration = 0;
+    }
+
     void send(final ServerMessageBlock request, final ServerMessageBlock response) throws SmbException {
         for (;;) {
             resolveDfs(request);

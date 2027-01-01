@@ -71,6 +71,23 @@ class LegacyRandomAccessIT extends LegacySambaIT {
         assertEquals(sha256(reference.toByteArray()), serverSha256(directory + "/values.bin"));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = { DEFAULTS, SIGNED, NO_EXTENDED_SECURITY })
+    @DisplayName("length() follows what is written and set through the same file")
+    void lengthFollowsWritesAndResizing(final String profile) throws Exception {
+        runClient(Client.class, profile, List.of(), "lengths", newDirectory());
+    }
+
+    @Test
+    @DisplayName("a length beyond 4 GiB is set as it is given")
+    void setsALengthBeyondFourGibibytes() throws Exception {
+        final String directory = newDirectory();
+
+        runClient(Client.class, DEFAULTS, List.of(), "largeLength", directory);
+
+        assertEquals(String.valueOf((1L << 32) + 100), shell("stat -c %s /srv/share/" + directory + "/large-length.bin").trim());
+    }
+
     @Test
     @DisplayName("a typed read fails when the file ends inside the value")
     void typedReadFailsWhenTheFileEndsInside() throws Exception {
@@ -195,6 +212,26 @@ class LegacyRandomAccessIT extends LegacySambaIT {
                     in.file.seek(0);
                     assertEquals(2, in.file.skipBytes(2));
                     assertEquals((byte) -2, in.file.readByte());
+                }
+            }
+            case "lengths" -> {
+                try (Closing raf = new Closing(new SmbRandomAccessFile(new SmbFile(directory + "grow.bin", auth), "rw"))) {
+                    assertEquals(0, raf.file.length());
+                    raf.file.write("0123456789".getBytes(StandardCharsets.US_ASCII));
+                    assertEquals(10, raf.file.length());
+                    raf.file.seek(20);
+                    raf.file.write(1);
+                    assertEquals(21, raf.file.length());
+                    raf.file.setLength(4);
+                    assertEquals(4, raf.file.length());
+                    raf.file.setLength(30);
+                    assertEquals(30, raf.file.length());
+                }
+            }
+            case "largeLength" -> {
+                try (Closing raf = new Closing(new SmbRandomAccessFile(new SmbFile(directory + "large-length.bin", auth), "rw"))) {
+                    raf.file.write("0123456789".getBytes(StandardCharsets.US_ASCII));
+                    raf.file.setLength((1L << 32) + 100);
                 }
             }
             case "endInside" -> endInside(new SmbFile(directory + "short.bin", auth));

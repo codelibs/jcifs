@@ -390,6 +390,9 @@ public class SmbRandomAccessFile implements SmbRandomAccess {
             } while (len > 0);
         } catch (final CIFSException e) {
             throw SmbException.wrap(e);
+        } finally {
+            // as in setLength: length() must not go on answering with the size the file had before
+            this.file.clearAttributeCache();
         }
     }
 

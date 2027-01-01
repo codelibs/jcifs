@@ -21,16 +21,31 @@ package org.codelibs.jcifs.smb1;
 class Trans2SetFileInformation extends SmbComTransaction {
 
     static final int SMB_FILE_BASIC_INFO = 0x101;
+    static final int SMB_FILE_END_OF_FILE_INFO = 0x104;
 
     private final int fid;
+    private final int level;
     private final int attributes;
     private final long createTime, lastWriteTime;
+    private final long endOfFile;
 
     Trans2SetFileInformation(final int fid, final int attributes, final long createTime, final long lastWriteTime) {
+        this(fid, SMB_FILE_BASIC_INFO, attributes, createTime, lastWriteTime, 0L);
+    }
+
+    /** Sets the length of the file. */
+    Trans2SetFileInformation(final int fid, final long endOfFile) {
+        this(fid, SMB_FILE_END_OF_FILE_INFO, 0, 0L, 0L, endOfFile);
+    }
+
+    private Trans2SetFileInformation(final int fid, final int level, final int attributes, final long createTime, final long lastWriteTime,
+            final long endOfFile) {
         this.fid = fid;
+        this.level = level;
         this.attributes = attributes;
         this.createTime = createTime;
         this.lastWriteTime = lastWriteTime;
+        this.endOfFile = endOfFile;
         command = SMB_COM_TRANSACTION2;
         subCommand = TRANS2_SET_FILE_INFORMATION;
         maxParameterCount = 6;
@@ -52,7 +67,7 @@ class Trans2SetFileInformation extends SmbComTransaction {
 
         writeInt2(fid, dst, dstIndex);
         dstIndex += 2;
-        writeInt2(SMB_FILE_BASIC_INFO, dst, dstIndex);
+        writeInt2(level, dst, dstIndex);
         dstIndex += 2;
         writeInt2(0, dst, dstIndex);
         dstIndex += 2;
@@ -63,6 +78,11 @@ class Trans2SetFileInformation extends SmbComTransaction {
     @Override
     int writeDataWireFormat(final byte[] dst, int dstIndex) {
         final int start = dstIndex;
+
+        if (level == SMB_FILE_END_OF_FILE_INFO) {
+            writeInt8(endOfFile, dst, dstIndex);
+            return 8;
+        }
 
         writeTime(createTime, dst, dstIndex);
         dstIndex += 8;

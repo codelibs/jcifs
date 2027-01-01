@@ -58,6 +58,24 @@ class RandomAccessFileIT extends AbstractSmbIT {
     }
 
     @DialectMatrix
+    @DisplayName("length() follows what is written through the same file")
+    void lengthFollowsWrites(final DialectVersion dialect) throws Exception {
+        final CIFSContext context = contextFor(dialect);
+        this.workDir = createWorkDir(context, server().share());
+        final SmbFile file = writeFile(this.workDir, "grow.bin", "0123");
+
+        try (SmbRandomAccessFile raf = file.openRandomAccess("rw")) {
+            assertEquals(4L, raf.length());
+            raf.seek(4);
+            raf.write("456789".getBytes(StandardCharsets.UTF_8));
+            assertEquals(10L, raf.length());
+            raf.seek(20);
+            raf.write(1);
+            assertEquals(21L, raf.length());
+        }
+    }
+
+    @DialectMatrix
     @DisplayName("setLength truncates a file")
     void setLengthTruncates(final DialectVersion dialect) throws Exception {
         final CIFSContext context = contextFor(dialect);
