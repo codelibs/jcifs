@@ -94,7 +94,7 @@ public class FakeNameServer {
                 this.received.add(packet(query, reply));
                 try {
                     // the client drops what arrives before it has looked at the reply before
-                    Thread.sleep(200);
+                    Thread.sleep(500);
                 } catch (final InterruptedException e) {
                     return;
                 }

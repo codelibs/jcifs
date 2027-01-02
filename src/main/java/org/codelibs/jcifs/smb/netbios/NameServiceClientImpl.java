@@ -420,7 +420,9 @@ public class NameServiceClientImpl implements Runnable, NameServiceClient {
                          * the record type matches the question type and if not,
                          * loop around and try again.
                          */
-                        if (response.received && response.opCode == NameServicePacket.QUERY
+                        // a wait acknowledgement, say, is a reply to a name query that carries no address
+                        if (response.received
+                                && (response.opCode == NameServicePacket.QUERY || request.questionType != NameServicePacket.NB)
                                 && request.questionType == response.recordType) {
                             return;
                         }
