@@ -83,6 +83,7 @@ public abstract class LegacySambaIT extends AbstractSmbIT {
                 + "   valid users = testuser1, testuser2\n";
         samba = new GenericContainer<>(new ImageFromDockerfile("jcifs-it-samba:test", false).withFileFromPath(".", context))
                 .withExposedPorts(445)
+                .withTmpFs(SmbServerResolver.SMALL_VOLUME)
                 // the server the DFS links point at, which the client reaches on the port of its URL
                 .withEnv("SMB_DFS_TARGET_HOST", DockerClientFactory.instance().dockerHostIpAddress())
                 .withCopyToContainer(Transferable.of(conf), "/etc/samba/smb.conf")

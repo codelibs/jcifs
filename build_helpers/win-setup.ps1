@@ -58,6 +58,28 @@ foreach ($user in $testUsers) {
     icacls $privatePath /grant 'BUILTIN\Administrators:(OI)(CI)F' 'NT AUTHORITY\SYSTEM:(OI)(CI)F' "${user}:(OI)(CI)F" /T /Q | Out-Null
 }
 
+Write-Host 'Creating the small volume'
+# A share on a volume of its own, which a test can fill.
+$smallPath = Join-Path $Root 'small'
+$smallDisk = Join-Path $Root 'small.vhdx'
+if (-not (Test-Path $smallDisk)) {
+    New-Item -Path $smallPath -ItemType Directory -Force | Out-Null
+    $script = Join-Path $Root 'small.diskpart'
+    Set-Content -Path $script -Encoding ascii -Value @(
+        "create vdisk file=`"$smallDisk`" maximum=32 type=expandable",
+        'attach vdisk',
+        'create partition primary',
+        'format fs=ntfs quick',
+        "assign mount=`"$smallPath`""
+    )
+    diskpart /s $script
+    if ($LASTEXITCODE -ne 0) { throw "diskpart failed with $LASTEXITCODE" }
+}
+icacls $smallPath /grant 'testuser1:(OI)(CI)F' 'testuser2:(OI)(CI)F' /Q | Out-Null
+if (-not (Get-SmbShare -Name 'small' -ErrorAction SilentlyContinue)) {
+    New-SmbShare -Name 'small' -Path $smallPath -FullAccess $testUsers -EncryptData $false | Out-Null
+}
+
 Write-Host 'Creating SMB shares'
 $sharedByBoth = @('share', 'dfs', 'dfs2', 'public', 'users', 'symlinks')
 foreach ($name in $sharedByBoth) {

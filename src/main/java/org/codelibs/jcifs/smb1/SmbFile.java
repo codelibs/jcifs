@@ -2213,19 +2213,43 @@ public class SmbFile extends URLConnection implements SmbConstants {
             notify();
         }
 
+        /** Waits until no write is under way and forgets the failure of one, which belongs to the file it was for. */
+        synchronized void reset() {
+            boolean interrupted = false;
+            while (!ready) {
+                try {
+                    wait();
+                } catch (final InterruptedException ie) {
+                    interrupted = true;
+                }
+            }
+            e = null;
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
         @Override
         public void run() {
             synchronized (this) {
-                try {
-                    for (;;) {
-                        notify();
-                        ready = true;
-                        while (ready) {
+                for (;;) {
+                    notify();
+                    ready = true;
+                    while (ready) {
+                        try {
                             wait();
+                        } catch (final InterruptedException x) {
+                            // only the end marker stops this thread: without it the caller would wait for ever
+                            if (LogStream.level > 1) {
+                                x.printStackTrace(log);
+                            }
                         }
-                        if (n == -1) {
-                            return;
-                        }
+                    }
+                    if (n == -1) {
+                        return;
+                    }
+                    // a write that fails ends its file, not this thread: the next file needs it
+                    try {
                         if (useNTSmbs) {
                             reqx.setParam(dest.fid, off, n, b, 0, n);
                             dest.send(reqx, resp);
@@ -2237,13 +2261,12 @@ public class SmbFile extends URLConnection implements SmbConstants {
                             req.setParam(dest.fid, off, n, b, 0, n);
                             dest.send(req, resp);
                         }
+                    } catch (final SmbException e) {
+                        this.e = e;
+                    } catch (final Throwable x) {
+                        this.e = new SmbException("WriterThread", x);
                     }
-                } catch (final SmbException e) {
-                    this.e = e;
-                } catch (final Exception x) {
-                    this.e = new SmbException("WriterThread", x);
                 }
-                notify();
             }
         }
     }
@@ -2358,6 +2381,16 @@ public class SmbFile extends URLConnection implements SmbConstants {
                     se.printStackTrace(log);
                 }
             } finally {
+                // a write may still be under way, when reading failed
+                w.reset();
+                try {
+                    // a copy that succeeded has closed it
+                    dest.close();
+                } catch (final SmbException se) {
+                    if (LogStream.level > 1) {
+                        se.printStackTrace(log);
+                    }
+                }
                 dest.clearAttributeCache();
                 close();
             }

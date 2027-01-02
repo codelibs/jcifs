@@ -8,7 +8,7 @@ set -eu
 PASSWORD="${SMB_TEST_PASSWORD:-Public-Fixture-Not-A-Secret-1!}"
 DFS_TARGET_HOST="${SMB_DFS_TARGET_HOST:-localhost}"
 
-for share in share share-encrypted dfs dfs2 public users testuser1private testuser2private symlinks; do
+for share in share share-encrypted dfs dfs2 public users testuser1private testuser2private symlinks small; do
     mkdir -p "/srv/${share}"
     chmod 0777 "/srv/${share}"
 done

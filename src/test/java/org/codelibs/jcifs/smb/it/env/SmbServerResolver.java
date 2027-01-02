@@ -21,6 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 
 import org.codelibs.jcifs.smb.DialectVersion;
@@ -66,6 +67,9 @@ public final class SmbServerResolver {
 
     private static final String DEFAULT_USER = "testuser1";
     private static final String SECONDARY_USER = "testuser2";
+
+    /** What makes the share "small" small. */
+    public static final Map<String, String> SMALL_VOLUME = Map.of("/srv/small", "rw,size=4m");
     /**
      * Password of the accounts the fixture scripts create. It is not a secret:
      * the account only exists on the container or CI runner that the setup
@@ -217,6 +221,7 @@ public final class SmbServerResolver {
         final GenericContainer<?> candidate =
                 new GenericContainer<>(new ImageFromDockerfile(SAMBA_IMAGE_NAME, false).withFileFromPath(".", SAMBA_CONTEXT))
                         .withExposedPorts(445)
+                        .withTmpFs(SMALL_VOLUME)
                         .waitingFor(Wait.forListeningPort().withStartupTimeout(Duration.ofMinutes(3)))
                         .withLogConsumer(new Slf4jLogConsumer(log).withPrefix("samba"));
         if (DialectVersion.SMB1.name().equalsIgnoreCase(setting("DIALECT", "").trim())) {
