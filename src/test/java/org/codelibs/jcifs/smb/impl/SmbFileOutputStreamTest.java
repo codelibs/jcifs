@@ -8,9 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -20,6 +22,8 @@ import java.io.IOException;
 import org.codelibs.jcifs.smb.CIFSException;
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.SmbConstants;
+import org.codelibs.jcifs.smb.internal.smb1.com.SmbComWrite;
+import org.codelibs.jcifs.smb.internal.smb1.com.SmbComWriteResponse;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2FlushRequest;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2WriteRequest;
 import org.codelibs.jcifs.smb.internal.smb2.io.Smb2WriteResponse;
@@ -423,5 +427,36 @@ class SmbFileOutputStreamTest {
         assertEquals(17, SMBUtil.readInt4(wire, 64 + 36));
         writes.getAllValues().get(1).encode(wire, 0);
         assertEquals(0, SMBUtil.readInt4(wire, 64 + 36));
+    }
+
+    @Test
+    void testWriteAtTheLast32BitOffsetWithoutNtSmbs() throws IOException, CIFSException {
+        appendWithoutNtSmbs(0xFFFF_FFFFL);
+
+        // no server answers, so the reply counts no bytes: what matters is that the request goes out
+        assertThrows(IOException.class, () -> outputStream.write(new byte[8]));
+
+        verify(mockTreeHandle).send(any(SmbComWrite.class), any(SmbComWriteResponse.class), eq(RequestParam.NO_RETRY));
+    }
+
+    @Test
+    void testWriteBeyond32BitsWithoutNtSmbsIsRefused() throws IOException, CIFSException {
+        appendWithoutNtSmbs(1L << 32);
+
+        assertThrows(IOException.class, () -> outputStream.write(new byte[8]));
+
+        verify(mockTreeHandle, never()).send(any(SmbComWrite.class), any(SmbComWriteResponse.class), eq(RequestParam.NO_RETRY));
+    }
+
+    /** An appending stream to a server without NT SMBs, on a file of the given length. */
+    private void appendWithoutNtSmbs(final long length) throws CIFSException {
+        when(mockTreeHandle.isSMB2()).thenReturn(false);
+        when(mockTreeHandle.getSendBufferSize()).thenReturn(65536);
+        when(mockFile.ensureTreeConnected()).thenReturn(mockTreeHandle);
+        when(mockFile.openUnshared(anyInt(), anyInt(), anyInt(), anyInt(), anyInt())).thenReturn(mockFileHandle);
+        when(mockFileHandle.acquire()).thenReturn(mockFileHandle);
+        lenient().when(mockFileHandle.isValid()).thenReturn(true);
+        when(mockFileHandle.getInitialSize()).thenReturn(length);
+        outputStream = new SmbFileOutputStream(mockFile, true);
     }
 }

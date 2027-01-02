@@ -135,4 +135,16 @@ public class SmbComQueryInformationResponseTest {
         assertTrue(result.contains("fileSize=0"));
         assertTrue(result.endsWith("]"));
     }
+
+    @Test
+    @DisplayName("the size is unsigned: a file of 2 GiB and more is not of negative length")
+    public void sizeIsUnsigned() {
+        byte[] buffer = new byte[20];
+        ServerMessageBlock.writeInt4(0xFFFF_FFF1L, buffer, 6);
+        response.wordCount = 10;
+
+        response.readParameterWordsWireFormat(buffer, 0);
+
+        assertEquals(0xFFFF_FFF1L, response.getSize());
+    }
 }

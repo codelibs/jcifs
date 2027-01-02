@@ -385,6 +385,10 @@ public class SmbFileOutputStream extends OutputStream {
                     if (log.isTraceEnabled()) {
                         log.trace(String.format("Wrote at %d remain %d off %d len %d", this.fp, len - w, off, w));
                     }
+                    // SMB_COM_WRITE carries 32 bits of the offset: what is beyond would be written from the start again
+                    if (this.fp > 0xFFFF_FFFFL) {
+                        throw new IOException("The server cannot write beyond 4 GiB");
+                    }
                     this.req.setParam(fh.getFid(), this.fp, len - w, b, off, w);
                     th.send(this.req, this.rsp, RequestParam.NO_RETRY);
                     cnt = this.rsp.getCount();
