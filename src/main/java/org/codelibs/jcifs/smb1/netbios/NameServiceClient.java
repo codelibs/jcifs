@@ -259,7 +259,8 @@ class NameServiceClient implements Runnable {
                          * the record type matches the question type and if not,
                          * loop around and try again.
                          */
-                        if (response.received && request.questionType == response.recordType) {
+                        if (response.received && response.opCode == NameServicePacket.QUERY
+                                && request.questionType == response.recordType) {
                             return;
                         }
 
