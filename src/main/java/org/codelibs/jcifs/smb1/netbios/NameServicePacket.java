@@ -31,6 +31,7 @@ abstract class NameServicePacket {
     // rcode
     static final int FMT_ERR = 0x1;
     static final int SRV_ERR = 0x2;
+    static final int NAM_ERR = 0x3;
     static final int IMP_ERR = 0x4;
     static final int RFS_ERR = 0x5;
     static final int ACT_ERR = 0x6;
