@@ -130,6 +130,27 @@ class Smb2IoctlResponseTest {
     }
 
     @Test
+    void decodesTheDataOfACopyChunkReplyThatReportsAnError() throws Exception {
+        // Samba answers a copy that fills the disk with the counts of what it wrote, not with an error structure
+        byte[] header = buildHeader(NtStatus.NT_STATUS_DISK_FULL);
+        byte[] counts = new byte[12];
+        SMBUtil.writeInt4(1, counts, 0);
+        SMBUtil.writeInt4(2, counts, 4);
+        SMBUtil.writeInt4(3, counts, 8);
+        byte[] body =
+                buildIoctlResponseBody(Smb2IoctlRequest.FSCTL_SRV_COPYCHUNK_WRITE, new byte[16], 0, new byte[0], counts.length, counts, 0);
+        byte[] packet = new byte[header.length + body.length];
+        System.arraycopy(header, 0, packet, 0, header.length);
+        System.arraycopy(body, 0, packet, header.length, body.length);
+
+        Smb2IoctlResponse resp = new Smb2IoctlResponse(new BaseConfiguration(true), null, Smb2IoctlRequest.FSCTL_SRV_COPYCHUNK_WRITE);
+
+        resp.decode(packet, 0);
+
+        assertEquals(3, resp.getOutputData(SrvCopyChunkCopyResponse.class).getTotalBytesWritten());
+    }
+
+    @Test
     void throwsOnUnexpectedStructureSize() throws Exception {
         // structureSize != 49 and != 9 should raise an exception
         byte[] header = buildHeader(NtStatus.NT_STATUS_SUCCESS);

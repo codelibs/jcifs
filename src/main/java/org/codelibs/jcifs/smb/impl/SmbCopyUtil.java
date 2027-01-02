@@ -306,7 +306,8 @@ public final class SmbCopyUtil {
                             ooff += r.getTotalBytesWritten();
                         } catch (final SmbException e) {
                             final Smb2IoctlResponse response = copy.getResponse();
-                            if (!retry && response.isReceived() && !response.isError()
+                            // there is no response when sending failed early
+                            if (!retry && response != null && response.isReceived() && !response.isError()
                                     && response.getStatus() == NtStatus.NT_STATUS_INVALID_PARAMETER) {
                                 retry = true;
                                 final SrvCopyChunkCopyResponse outputData = response.getOutputData(SrvCopyChunkCopyResponse.class);

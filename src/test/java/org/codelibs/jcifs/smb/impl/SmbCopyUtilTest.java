@@ -12,6 +12,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -21,6 +22,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import org.codelibs.jcifs.smb.internal.smb2.ioctl.SrvRequestResumeKeyResponse;
+import org.codelibs.jcifs.smb.internal.smb2.ioctl.Smb2IoctlRequest;
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.Configuration;
 import org.codelibs.jcifs.smb.SmbConstants;
@@ -637,6 +640,40 @@ public class SmbCopyUtilTest {
         // The source is opened again by the streaming path, and possibly once more by the input stream, which
         // reopens by path whenever its handle is not valid - so the exact count is deliberately not pinned.
         verify(src, atLeast(2)).openUnshared(anyInt(), anyInt(), anyInt(), anyInt(), anyInt());
+    }
+
+    @Test
+    @DisplayName("a copy request that fails before it has a reply reports its own failure")
+    void copyFile_serverSideFailureWithoutAReply_reportsTheFailure() throws Exception {
+        SmbFile src = mock(SmbFile.class, RETURNS_DEEP_STUBS);
+        SmbFile dest = mock(SmbFile.class, RETURNS_DEEP_STUBS);
+        SmbTreeHandleImpl sh = mock(SmbTreeHandleImpl.class, RETURNS_DEEP_STUBS);
+        SmbTreeHandleImpl dh = mock(SmbTreeHandleImpl.class, RETURNS_DEEP_STUBS);
+        when(sh.isSMB2()).thenReturn(true);
+        when(dh.isSMB2()).thenReturn(true);
+        when(sh.isSameSession(dh)).thenReturn(true);
+        when(sh.isSameTree(dh)).thenReturn(true);
+
+        SmbFileHandleImpl sfd = mock(SmbFileHandleImpl.class, RETURNS_DEEP_STUBS);
+        when(sfd.getInitialSize()).thenReturn(1024L);
+        when(src.openUnshared(anyInt(), anyInt(), anyInt(), anyInt(), anyInt())).thenReturn(sfd);
+        SmbFileHandleImpl dfd = mock(SmbFileHandleImpl.class, RETURNS_DEEP_STUBS);
+        when(dest.openUnshared(anyInt(), anyInt(), anyInt(), anyInt(), anyInt())).thenReturn(dfd);
+
+        Smb2IoctlResponse resumeKey = mock(Smb2IoctlResponse.class);
+        doReturn(mock(SrvRequestResumeKeyResponse.class)).when(resumeKey).getOutputData(SrvRequestResumeKeyResponse.class);
+        doReturn(resumeKey).when(sh).send(any(Smb2IoctlRequest.class));
+        SmbException lost = new SmbException("connection lost");
+        doThrow(lost).when(dh).send(any(Smb2IoctlRequest.class), eq(RequestParam.NO_RETRY));
+
+        SmbException e = assertThrows(SmbException.class, () -> SmbCopyUtil.copyFile(src, dest,
+                new byte[][] { new byte[1024], new byte[1024] }, 1024, mock(WriterThread.class), sh, dh));
+
+        Throwable cause = e;
+        while (cause != null && cause != lost) {
+            cause = cause.getCause();
+        }
+        assertSame(lost, cause, e.toString());
     }
 
     // --- Server-side copy path (SMB2 + same session) for zero-length files ---
