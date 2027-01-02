@@ -30,7 +30,7 @@ docker network create "$NETWORK" >/dev/null 2>&1 || true
 # The DFS links have to name the host the client will reach, which inside the
 # network is the container's alias.
 docker run -d --name "$CONTAINER" --network "$NETWORK" --network-alias samba \
-    -e SMB_DFS_TARGET_HOST=samba "$IMAGE" >/dev/null
+    --tmpfs /srv/small:rw,size=4m -e SMB_DFS_TARGET_HOST=samba "$IMAGE" >/dev/null
 
 # The preflight polls until the server answers, so there is nothing to wait for
 # here. Running as the invoking user keeps target/ owned by them.

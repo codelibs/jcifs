@@ -166,6 +166,21 @@ public class Smb2IoctlResponse extends ServerMessageBlock2Response {
     /**
      * {@inheritDoc}
      *
+     * @see org.codelibs.jcifs.smb.internal.smb2.ServerMessageBlock2#readErrorResponse(byte[], int)
+     */
+    @Override
+    protected int readErrorResponse(final byte[] buffer, final int bufferIndex) throws SMBProtocolDecodingException {
+        // a failed copy can be answered with the counts of what was written instead of an error structure
+        if ((this.ctlCode == Smb2IoctlRequest.FSCTL_SRV_COPYCHUNK || this.ctlCode == Smb2IoctlRequest.FSCTL_SRV_COPYCHUNK_WRITE)
+                && SMBUtil.readInt2(buffer, bufferIndex) == 49) {
+            return readBytesWireFormat(buffer, bufferIndex);
+        }
+        return super.readErrorResponse(buffer, bufferIndex);
+    }
+
+    /**
+     * {@inheritDoc}
+     *
      * @see org.codelibs.jcifs.smb.internal.smb2.ServerMessageBlock2#readBytesWireFormat(byte[], int)
      */
     @Override
