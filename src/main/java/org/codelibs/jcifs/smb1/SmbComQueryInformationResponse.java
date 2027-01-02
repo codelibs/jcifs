@@ -51,7 +51,8 @@ class SmbComQueryInformationResponse extends ServerMessageBlock implements Info 
 
     @Override
     public long getSize() {
-        return fileSize;
+        // unsigned on the wire: a file of 2 GiB and more is not of negative length
+        return fileSize & 0xFFFF_FFFFL;
     }
 
     @Override

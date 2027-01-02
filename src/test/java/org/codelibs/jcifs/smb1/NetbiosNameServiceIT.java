@@ -72,7 +72,8 @@ import com.github.dockerjava.api.model.ContainerNetwork;
  * <p>
  * The Windows server of CI is the machine the tests run on, and its NetBIOS over TCP/IP does not answer that machine
  * itself, on any of its addresses, with the firewall off or as a WINS server. Run once through a relay on another
- * address, these tests passed against it except those that need a name server to say that a name does not exist.
+ * address, all but three of these tests passed against it: two need a name server to say that a name does not exist,
+ * and the legacy lookups saw the relay's address.
  * </p>
  */
 @RequiresBackend(SmbBackend.SAMBA)
@@ -274,9 +275,7 @@ class NetbiosNameServiceIT extends AbstractSmbIT {
     @Test
     @DisplayName("the legacy client does node status, name queries and WINS lookups")
     void legacyLookups() throws Exception {
-        // the Windows server of CI takes no SMB1, so there the legacy client can only look the name up
-        final String read = server().backend() == SmbBackend.SAMBA ? "read" : "lookups only";
-        runLegacyClient(List.of("-Djcifs.resolveOrder=WINS", "-Djcifs.netbios.wins=" + ip), "lookups", read);
+        runLegacyClient(List.of("-Djcifs.resolveOrder=WINS", "-Djcifs.netbios.wins=" + ip), "lookups");
     }
 
     @Test
@@ -343,7 +342,7 @@ class NetbiosNameServiceIT extends AbstractSmbIT {
 
         /**
          * @param args server, share, user, password, the server's NetBIOS name, the address to ask, the addresses it
-         *            may have, what to do and, for "lookups", whether to read a file as well
+         *            may have, what to do
          */
         public static void main(final String[] args) {
             try {
@@ -357,13 +356,11 @@ class NetbiosNameServiceIT extends AbstractSmbIT {
                     final String answer = NbtAddress.getByName(name, 0x20, null, InetAddress.getByName(ip)).getHostAddress();
                     require(addresses.contains(answer), answer);
                     resolve(name, addresses);
-                    if ("read".equals(args[8])) {
-                        final SmbFile file = new SmbFile("smb1://" + name + "/" + args[1] + "/target.txt",
-                                new NtlmPasswordAuthentication("", args[2], args[3]));
-                        try (InputStream in = new SmbFileInputStream(file)) {
-                            final String contents = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-                            require("target file contents\n".equals(contents), contents);
-                        }
+                    final SmbFile file = new SmbFile("smb1://" + name + "/" + args[1] + "/target.txt",
+                            new NtlmPasswordAuthentication("", args[2], args[3]));
+                    try (InputStream in = new SmbFileInputStream(file)) {
+                        final String contents = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                        require("target file contents\n".equals(contents), contents);
                     }
                 }
                 case "resolve" -> resolve(name, addresses);

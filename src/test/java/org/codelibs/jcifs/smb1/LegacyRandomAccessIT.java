@@ -123,6 +123,16 @@ class LegacyRandomAccessIT extends LegacySambaIT {
     }
 
     @Test
+    @DisplayName("without NT SMBs, a stream does not write where its position does not fit in 32 bits")
+    void streamRefusesAPositionBeyond32BitsWithoutNtSmbs() throws Exception {
+        final String directory = newDirectory();
+
+        runClient(Client.class, DEFAULTS, List.of("-Djcifs.client.useNTSmbs=false"), "plainBeyond", directory);
+
+        assertEquals("0123456789", shell("cat /srv/share/" + directory + "/kept.txt"));
+    }
+
+    @Test
     @DisplayName("length() follows a file that a stream, a copy or a rename replaces")
     void lengthFollowsAReplacedFile() throws Exception {
         runClient(Client.class, DEFAULTS, List.of(), "replaced", newDirectory());
@@ -335,6 +345,19 @@ class LegacyRandomAccessIT extends LegacySambaIT {
                 try (SmbFileOutputStream out = new SmbFileOutputStream(new SmbFile(directory + "plain.bin", auth))) {
                     out.write(content, 0, 100_000);
                     out.write(content, 100_000, content.length - 100_000);
+                }
+            }
+            case "plainBeyond" -> {
+                write(new SmbFile(directory + "kept.txt", auth), "0123456789");
+                // a file of 4 GiB and two bytes, without putting one on the server
+                final SmbFile file = new SmbFile(directory + "kept.txt", auth) {
+                    @Override
+                    public long length() {
+                        return (1L << 32) + 2;
+                    }
+                };
+                try (SmbFileOutputStream out = new SmbFileOutputStream(file, true)) {
+                    assertThrows(SmbException.class, () -> out.write('x'));
                 }
             }
             case "endInside" -> endInside(new SmbFile(directory + "short.bin", auth));

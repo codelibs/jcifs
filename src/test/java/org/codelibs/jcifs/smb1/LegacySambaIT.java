@@ -50,13 +50,13 @@ import org.testcontainers.images.builder.Transferable;
  * the defaults for all others.
  * </p>
  */
-abstract class LegacySambaIT extends AbstractSmbIT {
+public abstract class LegacySambaIT extends AbstractSmbIT {
 
     /** The plain share with alternate data streams. */
     static final String STREAMS_SHARE = "legacy-streams";
 
     /** Extended security, signing only if the server requires it: nothing configured. */
-    static final String DEFAULTS = "defaults";
+    public static final String DEFAULTS = "defaults";
     /** Extended security with signed messages. */
     static final String SIGNED = "signed";
     /** The NTLM logon without SPNEGO, which cannot sign. */
@@ -132,7 +132,7 @@ abstract class LegacySambaIT extends AbstractSmbIT {
     }
 
     /** As {@link #runClient}, against a server named as host:port. */
-    static void runClientAt(final String address, final Class<?> client, final String profile, final List<String> vmOptions,
+    public static void runClientAt(final String address, final Class<?> client, final String profile, final List<String> vmOptions,
             final String... args) throws Exception {
         final List<String> command = new ArrayList<>();
         command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());

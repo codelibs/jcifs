@@ -257,7 +257,9 @@ public class Dfs {
                         return null;
                     }
 
-                    dr = getReferral(trans, domain, root, path, auth);
+                    // the root alone, as what is kept here answers for every path below it: the domain controller answers a
+                    // path through a link with that link's referral
+                    dr = getReferral(trans, domain, root, null, auth);
                     if (dr != null) {
                         final int len = 1 + domain.length() + 1 + root.length();
 
@@ -265,23 +267,19 @@ public class Dfs {
 
                         DfsReferral tmp = dr;
                         do {
-                            if (path == null) {
-                                /* Store references to the map and key so that
-                                 * SmbFile.resolveDfs can re-insert the dr list with
-                                 * the dr that was successful so that subsequent
-                                 * attempts to resolve DFS use the last successful
-                                 * referral first.
-                                 */
-                                tmp.map = links.map;
-                                tmp.key = "\\";
-                            }
+                            /* Store references to the map and key so that
+                             * SmbFile.resolveDfs can re-insert the dr list with
+                             * the dr that was successful so that subsequent
+                             * attempts to resolve DFS use the last successful
+                             * referral first.
+                             */
+                            tmp.map = links.map;
+                            tmp.key = "\\";
                             tmp.pathConsumed -= len;
                             tmp = tmp.next;
                         } while (tmp != dr);
 
-                        if (dr.key != null) {
-                            links.map.put(dr.key, dr);
-                        }
+                        links.map.put(dr.key, dr);
 
                         roots.put(root, links);
                     } else if (path == null) {
@@ -310,12 +308,18 @@ public class Dfs {
                                 return null;
                             }
                         }
-                        dr = getReferral(trans, domain, root, path, auth);
+                        dr = getReferral(trans, domain, root, null, auth);
                         if (dr != null) {
                             dr.pathConsumed -= 1 + domain.length() + 1 + root.length();
                             dr.link = link;
                             links.map.put(link, dr);
                         }
+                    }
+                    // a referral that leads back to the root it was asked for moves nothing, and answering with it
+                    // would keep the referrals that come with STATUS_PATH_NOT_COVERED, which is how the links of such a
+                    // root are followed, from ever being used
+                    if (dr != null && domain.equalsIgnoreCase(dr.server) && root.equalsIgnoreCase(dr.share)) {
+                        dr = null;
                     }
                 }
             }

@@ -273,8 +273,11 @@ class NameServiceClient implements Runnable {
                          * loop around and try again. A WINS server that has no such name says
                          * so with a record of type NULL, and that is its answer.
                          */
-                        if (response.received && (request.questionType == response.recordType
-                                || response.resultCode == NameServicePacket.NAM_ERR && NbtAddress.isWINS(request.addr))) {
+                        // a wait acknowledgement, say, is a reply to a name query that carries no address
+                        if (response.received
+                                && (response.opCode == NameServicePacket.QUERY || request.questionType != NameServicePacket.NB)
+                                && (request.questionType == response.recordType
+                                        || response.resultCode == NameServicePacket.NAM_ERR && NbtAddress.isWINS(request.addr))) {
                             return;
                         }
 

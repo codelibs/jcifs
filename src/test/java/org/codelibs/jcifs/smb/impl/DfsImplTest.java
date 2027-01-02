@@ -29,6 +29,8 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -338,6 +340,29 @@ class DfsImplTest {
             r = r.next();
         } while (r != resolved);
         assertEquals(List.of("a", "c", "b"), servers);
+    }
+
+    @Test
+    @DisplayName("a root referral that leads back to its root is dropped whatever the case of its names")
+    void selfReferentialRootInAnotherCaseIsDropped() throws Exception {
+        when(mockCredentials.getUserDomain()).thenReturn("jcifs.test");
+        final SmbTransportImpl transport = mock(SmbTransportImpl.class);
+        final SmbTransportInternal internal = mock(SmbTransportInternal.class);
+        when(transport.unwrap(SmbTransportInternal.class)).thenReturn(internal);
+        when(transport.unwrap(SmbTransportImpl.class)).thenReturn(transport);
+        // the domain list, then the root referral, then no referral for a path in the root
+        when(internal.getDfsReferrals(any(), anyString(), any(), anyString(), anyInt()))
+                .thenAnswer(call -> switch ((String) call.getArgument(1)) {
+                case "" -> referral("\\jcifs.test", "\\jcifs.test");
+                case "\\jcifs.test\\corp" -> referral("\\JCIFS.TEST\\CORP", "\\jcifs.test\\corp");
+                default -> null;
+                });
+        final DfsImpl dfs = spy(dfsImpl);
+        doReturn(transport).when(dfs).getDc(mockContext, "jcifs.test");
+        doReturn(transport).when(mockTransportPool)
+                .getSmbTransport(any(CIFSContext.class), anyString(), anyInt(), anyBoolean(), anyBoolean());
+
+        assertNull(dfs.resolve(mockContext, "jcifs.test", "corp", "\\file.txt"));
     }
 
     @Nested
