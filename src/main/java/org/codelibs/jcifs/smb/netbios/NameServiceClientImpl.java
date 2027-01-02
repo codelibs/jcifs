@@ -392,6 +392,7 @@ public class NameServiceClientImpl implements Runnable, NameServiceClient {
         synchronized (response) {
             while (max-- > 0) {
                 try {
+                    boolean sent = true;
                     synchronized (this.LOCK) {
                         request.nameTrnId = getNextNameTrnId();
                         nid = request.nameTrnId;
@@ -402,7 +403,16 @@ public class NameServiceClientImpl implements Runnable, NameServiceClient {
 
                         this.responseTable.put(nid, response);
                         ensureOpen(timeout + 1000);
-                        this.socket.send(this.out);
+                        try {
+                            this.socket.send(this.out);
+                        } catch (final IOException e) {
+                            // a WINS server that cannot even be sent to does not answer either, and the next one may
+                            if (max == 0 || request.questionType != NameServicePacket.NB || !isWINS(request.addr)) {
+                                throw e;
+                            }
+                            log.debug("Cannot send to " + request.addr, e);
+                            sent = false;
+                        }
 
                         if (log.isTraceEnabled()) {
                             log.trace(request.toString());
@@ -411,24 +421,27 @@ public class NameServiceClientImpl implements Runnable, NameServiceClient {
                     }
 
                     final long start = System.currentTimeMillis();
-                    while (timeout > 0) {
-                        response.wait(timeout);
+                    long remaining = sent ? timeout : 0;
+                    while (remaining > 0) {
+                        response.wait(remaining);
 
                         /*
                          * JetDirect printer can respond to regular broadcast query
                          * with node status so we need to check to make sure that
                          * the record type matches the question type and if not,
-                         * loop around and try again.
+                         * loop around and try again. A WINS server that has no such name says
+                         * so with a record of type NULL, and that is its answer.
                          */
                         // a wait acknowledgement, say, is a reply to a name query that carries no address
                         if (response.received
                                 && (response.opCode == NameServicePacket.QUERY || request.questionType != NameServicePacket.NB)
-                                && request.questionType == response.recordType) {
+                                && (request.questionType == response.recordType
+                                        || response.resultCode == NameServicePacket.NAM_ERR && isWINS(request.addr))) {
                             return;
                         }
 
                         response.received = false;
-                        timeout -= System.currentTimeMillis() - start;
+                        remaining = timeout - (System.currentTimeMillis() - start);
                     }
 
                 } catch (final InterruptedException ie) {
@@ -438,7 +451,8 @@ public class NameServiceClientImpl implements Runnable, NameServiceClient {
                 }
 
                 synchronized (this.LOCK) {
-                    if (!isWINS(request.addr)) {
+                    // a node status request is about the one host it was sent to, so no other server can answer it
+                    if (request.questionType != NameServicePacket.NB || !isWINS(request.addr)) {
                         break;
                     }
                     /*
@@ -446,7 +460,7 @@ public class NameServiceClientImpl implements Runnable, NameServiceClient {
                      * failed to receive response.
                      * Try a different WINS server.
                      */
-                    if (request.addr == getWINSAddress()) {
+                    if (request.addr.equals(getWINSAddress())) {
                         switchWINS();
                     }
                     request.addr = getWINSAddress();

@@ -232,6 +232,7 @@ class NameServiceClient implements Runnable {
         synchronized (response) {
             while (max-- > 0) {
                 try {
+                    boolean sent = true;
                     synchronized (LOCK) {
                         request.nameTrnId = getNextNameTrnId();
                         nid = request.nameTrnId;
@@ -242,7 +243,18 @@ class NameServiceClient implements Runnable {
 
                         responseTable.put(nid, response);
                         ensureOpen(timeout + 1000);
-                        socket.send(out);
+                        try {
+                            socket.send(out);
+                        } catch (final IOException e) {
+                            // a WINS server that cannot even be sent to does not answer either, and the next one may
+                            if (max == 0 || request.questionType != NameServicePacket.NB || !NbtAddress.isWINS(request.addr)) {
+                                throw e;
+                            }
+                            if (LogStream.level > 1) {
+                                e.printStackTrace(log);
+                            }
+                            sent = false;
+                        }
 
                         if (LogStream.level > 3) {
                             log.println(request);
@@ -251,23 +263,26 @@ class NameServiceClient implements Runnable {
                     }
 
                     final long start = System.currentTimeMillis();
-                    while (timeout > 0) {
-                        response.wait(timeout);
+                    long remaining = sent ? timeout : 0;
+                    while (remaining > 0) {
+                        response.wait(remaining);
 
                         /* JetDirect printer can respond to regular broadcast query
                          * with node status so we need to check to make sure that
                          * the record type matches the question type and if not,
-                         * loop around and try again.
+                         * loop around and try again. A WINS server that has no such name says
+                         * so with a record of type NULL, and that is its answer.
                          */
                         // a wait acknowledgement, say, is a reply to a name query that carries no address
                         if (response.received
                                 && (response.opCode == NameServicePacket.QUERY || request.questionType != NameServicePacket.NB)
-                                && request.questionType == response.recordType) {
+                                && (request.questionType == response.recordType
+                                        || response.resultCode == NameServicePacket.NAM_ERR && NbtAddress.isWINS(request.addr))) {
                             return;
                         }
 
                         response.received = false;
-                        timeout -= System.currentTimeMillis() - start;
+                        remaining = timeout - (System.currentTimeMillis() - start);
                     }
 
                 } catch (final InterruptedException ie) {
@@ -277,14 +292,15 @@ class NameServiceClient implements Runnable {
                 }
 
                 synchronized (LOCK) {
-                    if (!NbtAddress.isWINS(request.addr)) {
+                    // a node status request is about the one host it was sent to, so no other server can answer it
+                    if (request.questionType != NameServicePacket.NB || !NbtAddress.isWINS(request.addr)) {
                         break;
                     }
                     /* Message was sent to WINS but
                      * failed to receive response.
                      * Try a different WINS server.
                      */
-                    if (request.addr == NbtAddress.getWINSAddress()) {
+                    if (request.addr.equals(NbtAddress.getWINSAddress())) {
                         NbtAddress.switchWINS();
                     }
                     request.addr = NbtAddress.getWINSAddress();
