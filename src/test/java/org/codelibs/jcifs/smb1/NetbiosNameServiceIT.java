@@ -22,11 +22,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.Inet4Address;
+import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.InterfaceAddress;
-import java.net.NetworkInterface;
 import java.net.Socket;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
@@ -45,6 +43,7 @@ import java.util.concurrent.TimeUnit;
 import org.codelibs.jcifs.smb.CIFSContext;
 import org.codelibs.jcifs.smb.NameServiceClient;
 import org.codelibs.jcifs.smb.it.AbstractSmbIT;
+import org.codelibs.jcifs.smb.it.env.RequiresBackend;
 import org.codelibs.jcifs.smb.it.env.SmbBackend;
 import org.codelibs.jcifs.smb.it.env.SmbServerResolver;
 import org.codelibs.jcifs.smb1.netbios.NbtAddress;
@@ -67,10 +66,16 @@ import com.github.dockerjava.api.model.ContainerNetwork;
  *
  * <p>
  * It is spoken to UDP port 137 of an address, so it needs the server's own address rather than a published port: that
- * of a container running nmbd, which is also a WINS server, or that of the Windows server of CI, which is the machine
- * the tests run on and answers with its own NetBIOS over TCP/IP.
+ * of a container running nmbd, which is also a WINS server.
+ * </p>
+ *
+ * <p>
+ * The Windows server of CI is the machine the tests run on, and its NetBIOS over TCP/IP does not answer that machine
+ * itself, on any of its addresses, with the firewall off or as a WINS server. Run once through a relay on another
+ * address, these tests passed against it except those that need a name server to say that a name does not exist.
  * </p>
  */
+@RequiresBackend(SmbBackend.SAMBA)
 class NetbiosNameServiceIT extends AbstractSmbIT {
 
     /** A name of this run's own: broadcasts reach every container of the bridge, which can include another run's. */
@@ -79,6 +84,8 @@ class NetbiosNameServiceIT extends AbstractSmbIT {
     private static final String MISSING_NAME = "JCIFSNOSUCH";
     /** An address reserved for documentation, so nothing answers there. */
     private static final String DEAD_SERVER = "192.0.2.1";
+    /** Sending to an IPv6 address fails from a socket that is bound to an IPv4 one. */
+    private static final String UNSENDABLE_SERVER = "::1";
     /** What the tests wait for a reply that does not come. */
     private static final String RETRY_TIMEOUT = "1000";
     /** Long enough that a lookup which waits it out is told apart from one which does not. */
@@ -89,38 +96,15 @@ class NetbiosNameServiceIT extends AbstractSmbIT {
     private static String name;
     private static String ip;
     private static String broadcast;
-    /** The addresses the server may give for its name: a Windows server can have several. */
+    /** The addresses the server may give for its name. */
     private static List<String> addresses;
 
     @BeforeAll
     static void startServer() throws Exception {
-        if (server().backend() == SmbBackend.WINDOWS) {
-            final String host = server().host().toUpperCase(Locale.ROOT);
-            // a NetBIOS name has 15 characters at most
-            name = host.substring(0, Math.min(host.length(), 15));
-            // NetBIOS over TCP/IP listens on the network addresses, not on the loopback one
-            addresses = Arrays.stream(InetAddress.getAllByName(server().host()))
-                    .filter(a -> a instanceof Inet4Address && !a.isLoopbackAddress())
-                    .map(InetAddress::getHostAddress)
-                    .toList();
-            ip = addresses.get(0);
-            final InetAddress address = InetAddress.getByName(ip);
-            broadcast = NetworkInterface.getByInetAddress(address)
-                    .getInterfaceAddresses()
-                    .stream()
-                    .filter(a -> address.equals(a.getAddress()))
-                    .map(InterfaceAddress::getBroadcast)
-                    .findFirst()
-                    .orElseThrow()
-                    .getHostAddress();
-        } else {
-            startSamba();
-        }
+        startSamba();
         awaitName(Map.of("jcifs.resolveOrder", "WINS", "jcifs.netbios.wins", ip));
-        if (samba != null) {
-            // nmbd answers broadcasts for its name some seconds after it does queries sent to it
-            awaitName(Map.of("jcifs.resolveOrder", "BCAST", "jcifs.netbios.baddr", broadcast));
-        }
+        // nmbd answers broadcasts for its name some seconds after it does queries sent to it
+        awaitName(Map.of("jcifs.resolveOrder", "BCAST", "jcifs.netbios.baddr", broadcast));
     }
 
     private static void startSamba() throws Exception {
@@ -256,6 +240,17 @@ class NetbiosNameServiceIT extends AbstractSmbIT {
     }
 
     @Test
+    @DisplayName("the second WINS server is asked when nothing can be sent to the first")
+    void winsFailoverWhenTheFirstCannotBeSentTo() throws Exception {
+        final NameServiceClient client = context(Map.of("jcifs.resolveOrder", "WINS", "jcifs.netbios.wins", UNSENDABLE_SERVER + "," + ip,
+                "jcifs.netbios.laddr", localAddress())).getNameServiceClient();
+
+        final String answer = client.getByName(name).getHostAddress();
+
+        assertTrue(addresses.contains(answer), answer);
+    }
+
+    @Test
     @DisplayName("the node status of a WINS server that does not answer is not that of another one")
     void nodeStatusDoesNotFailOver() throws Exception {
         final NameServiceClient client = wins(DEAD_SERVER + "," + ip).getNameServiceClient();
@@ -304,6 +299,13 @@ class NetbiosNameServiceIT extends AbstractSmbIT {
     }
 
     @Test
+    @DisplayName("the legacy client does so too when nothing can be sent to the first server")
+    void legacyWinsFailoverWhenTheFirstCannotBeSentTo() throws Exception {
+        runLegacyClient(List.of("-Djcifs.resolveOrder=WINS", "-Djcifs.netbios.wins=" + UNSENDABLE_SERVER + "," + ip,
+                "-Djcifs.netbios.laddr=" + localAddress()), "resolve");
+    }
+
+    @Test
     @DisplayName("nor does the legacy client take another server's node status for it")
     void legacyNodeStatusDoesNotFailOver() throws Exception {
         runLegacyClient(List.of("-Djcifs.resolveOrder=WINS", "-Djcifs.netbios.wins=" + DEAD_SERVER + "," + ip), "dead status");
@@ -315,6 +317,14 @@ class NetbiosNameServiceIT extends AbstractSmbIT {
         runLegacyClient(
                 List.of("-Djcifs.resolveOrder=WINS", "-Djcifs.netbios.wins=" + ip, "-Djcifs.netbios.retryTimeout=" + LONG_RETRY_TIMEOUT),
                 "missing");
+    }
+
+    /** The address of this host on the way to the server, which is an IPv4 one. */
+    private static String localAddress() throws IOException {
+        try (DatagramSocket probe = new DatagramSocket()) {
+            probe.connect(InetAddress.getByName(ip), 137);
+            return probe.getLocalAddress().getHostAddress();
+        }
     }
 
     private static void runLegacyClient(final List<String> settings, final String... args) throws Exception {

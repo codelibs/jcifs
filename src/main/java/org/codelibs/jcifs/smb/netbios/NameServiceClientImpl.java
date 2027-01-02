@@ -392,6 +392,7 @@ public class NameServiceClientImpl implements Runnable, NameServiceClient {
         synchronized (response) {
             while (max-- > 0) {
                 try {
+                    boolean sent = true;
                     synchronized (this.LOCK) {
                         request.nameTrnId = getNextNameTrnId();
                         nid = request.nameTrnId;
@@ -402,7 +403,16 @@ public class NameServiceClientImpl implements Runnable, NameServiceClient {
 
                         this.responseTable.put(nid, response);
                         ensureOpen(timeout + 1000);
-                        this.socket.send(this.out);
+                        try {
+                            this.socket.send(this.out);
+                        } catch (final IOException e) {
+                            // a WINS server that cannot even be sent to does not answer either, and the next one may
+                            if (max == 0 || request.questionType != NameServicePacket.NB || !isWINS(request.addr)) {
+                                throw e;
+                            }
+                            log.debug("Cannot send to " + request.addr, e);
+                            sent = false;
+                        }
 
                         if (log.isTraceEnabled()) {
                             log.trace(request.toString());
@@ -411,7 +421,7 @@ public class NameServiceClientImpl implements Runnable, NameServiceClient {
                     }
 
                     final long start = System.currentTimeMillis();
-                    long remaining = timeout;
+                    long remaining = sent ? timeout : 0;
                     while (remaining > 0) {
                         response.wait(remaining);
 

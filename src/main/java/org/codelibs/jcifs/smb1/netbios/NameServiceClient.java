@@ -232,6 +232,7 @@ class NameServiceClient implements Runnable {
         synchronized (response) {
             while (max-- > 0) {
                 try {
+                    boolean sent = true;
                     synchronized (LOCK) {
                         request.nameTrnId = getNextNameTrnId();
                         nid = request.nameTrnId;
@@ -242,7 +243,18 @@ class NameServiceClient implements Runnable {
 
                         responseTable.put(nid, response);
                         ensureOpen(timeout + 1000);
-                        socket.send(out);
+                        try {
+                            socket.send(out);
+                        } catch (final IOException e) {
+                            // a WINS server that cannot even be sent to does not answer either, and the next one may
+                            if (max == 0 || request.questionType != NameServicePacket.NB || !NbtAddress.isWINS(request.addr)) {
+                                throw e;
+                            }
+                            if (LogStream.level > 1) {
+                                e.printStackTrace(log);
+                            }
+                            sent = false;
+                        }
 
                         if (LogStream.level > 3) {
                             log.println(request);
@@ -251,7 +263,7 @@ class NameServiceClient implements Runnable {
                     }
 
                     final long start = System.currentTimeMillis();
-                    long remaining = timeout;
+                    long remaining = sent ? timeout : 0;
                     while (remaining > 0) {
                         response.wait(remaining);
 
