@@ -2235,7 +2235,8 @@ public class SmbFile extends URLConnection implements SmbConstants {
                 for (;;) {
                     notify();
                     ready = true;
-                    while (ready) {
+                    // the end marker may have been set before this thread got here
+                    while (ready && n != -1) {
                         try {
                             wait();
                         } catch (final InterruptedException x) {

@@ -474,7 +474,8 @@ class WriterThread extends Thread {
             for (;;) {
                 notify();
                 this.ready = true;
-                while (this.ready) {
+                // the end marker may have been set before this thread got here
+                while (this.ready && this.n != -1) {
                     try {
                         wait();
                     } catch (final InterruptedException x) {

@@ -1543,7 +1543,6 @@ public class SmbFile extends URLConnection implements SmbResource, SmbConstants 
                 copyRecursive(dest, b, bsize, w, sh, dh);
             } finally {
                 w.write(null, -1, null);
-                w.interrupt();
                 try {
                     w.join();
                 } catch (final InterruptedException e) {
