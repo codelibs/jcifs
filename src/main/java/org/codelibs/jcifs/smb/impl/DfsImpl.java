@@ -587,7 +587,7 @@ public class DfsImpl implements DfsResolver {
             log.trace("Have DC referral " + dr);
         }
 
-        if (dr != null && domain.equals(dr.getServer()) && root.equals(dr.getShare())) {
+        if (dr != null && domain.equalsIgnoreCase(dr.getServer()) && root.equalsIgnoreCase(dr.getShare())) {
             // If we do cache these we never get to the properly cached
             // standalone referral we might have.
             log.warn("Dropping self-referential referral " + dr);
