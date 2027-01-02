@@ -145,28 +145,33 @@ public final class SmbCopyUtil {
                 final long atime = src.lastAccess();
                 int i = 0;
                 long off = 0L;
-                while (true) {
-                    final int read = fis.read(b[i]);
-                    synchronized (w) {
-                        w.checkException();
-                        while (!w.isReady()) {
-                            try {
-                                w.wait();
-                            } catch (final InterruptedException ie) {
-                                throw new SmbException(dest.getURL().toString(), ie);
+                try {
+                    while (true) {
+                        final int read = fis.read(b[i]);
+                        synchronized (w) {
+                            w.checkException();
+                            while (!w.isReady()) {
+                                try {
+                                    w.wait();
+                                } catch (final InterruptedException ie) {
+                                    throw new SmbException(dest.getURL().toString(), ie);
+                                }
                             }
-                        }
-                        w.checkException();
+                            w.checkException();
 
-                        if (read <= 0) {
-                            break;
+                            if (read <= 0) {
+                                break;
+                            }
+
+                            w.write(b[i], read, fos);
                         }
 
-                        w.write(b[i], read, fos);
+                        i = i == 1 ? 0 : 1;
+                        off += read;
                     }
-
-                    i = i == 1 ? 0 : 1;
-                    off += read;
+                } finally {
+                    // before the target is closed, and before the next file
+                    w.reset();
                 }
 
                 if (log.isDebugEnabled()) {
@@ -409,6 +414,8 @@ public final class SmbCopyUtil {
 
 class WriterThread extends Thread {
 
+    private static final Logger log = LoggerFactory.getLogger(WriterThread.class);
+
     private byte[] b;
     private int n;
     private boolean ready;
@@ -446,28 +453,50 @@ class WriterThread extends Thread {
         notify();
     }
 
+    /** Waits until no write is under way and forgets the failure of one, which belongs to the file it was for. */
+    synchronized void reset() {
+        boolean interrupted = false;
+        while (!this.ready) {
+            try {
+                wait();
+            } catch (final InterruptedException ie) {
+                interrupted = true;
+            }
+        }
+        this.e = null;
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     @Override
     public void run() {
         synchronized (this) {
-            try {
-                for (;;) {
-                    notify();
-                    this.ready = true;
-                    while (this.ready) {
+            for (;;) {
+                notify();
+                this.ready = true;
+                // the end marker may have been set before this thread got here
+                while (this.ready && this.n != -1) {
+                    try {
                         wait();
+                    } catch (final InterruptedException x) {
+                        // only the end marker stops this thread: without it the caller would wait for ever
+                        log.debug("Interrupted while waiting for data", x);
                     }
-                    if (this.n == -1) {
-                        return;
-                    }
-
-                    this.out.write(this.b, 0, this.n);
                 }
-            } catch (final SmbException ex) {
-                this.e = ex;
-            } catch (final Exception x) {
-                this.e = new SmbException("WriterThread", x);
+                if (this.n == -1) {
+                    return;
+                }
+
+                // a write that fails ends its file, not this thread: the next file needs it
+                try {
+                    this.out.write(this.b, 0, this.n);
+                } catch (final SmbException ex) {
+                    this.e = ex;
+                } catch (final Throwable x) {
+                    this.e = new SmbException("WriterThread", x);
+                }
             }
-            notify();
         }
     }
 

@@ -715,6 +715,42 @@ public class SmbCopyUtilTest {
     // --- WriterThread behavior ---
 
     @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    @DisplayName("an end marker sent before the WriterThread runs stops it")
+    void writerThread_stopsOnAMarkerSentBeforeItRuns() throws Exception {
+        WriterThread w = new WriterThread();
+        w.setDaemon(true);
+        // as when a copy is over before the thread has got going
+        synchronized (w) {
+            w.start();
+            w.write(null, -1, null);
+        }
+        w.join();
+    }
+
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    @DisplayName("an interrupt does not end the WriterThread, which the next file needs")
+    void writerThread_survivesAnInterrupt() throws Exception {
+        WriterThread w = new WriterThread();
+        w.setDaemon(true);
+        SmbFileOutputStream out = mock(SmbFileOutputStream.class);
+        byte[] payload = new byte[] { 1, 2, 3, 4 };
+        w.start();
+        w.reset();
+
+        w.interrupt();
+        w.join(500);
+        w.reset();
+        w.write(payload, 4, out);
+        w.reset();
+
+        verify(out).write(payload, 0, 4);
+        w.write(null, -1, null);
+        w.join();
+    }
+
+    @Test
     @DisplayName("WriterThread writes provided buffer and stops on -1")
     void writerThread_writes_and_stops() throws Exception {
         // Arrange
