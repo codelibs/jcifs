@@ -20,7 +20,10 @@ samba-tool user create testuser1 "${PASSWORD}"
 samba-tool spn add "cifs/${SPN_HOST}" 'DC1$'
 
 # NTLM is switched off, so that a logon that succeeds can only have used a ticket. SMB1 is let in to test it too.
+# Multichannel is off as in ../samba: a second connection of one client is handed to the process that serves the first,
+# and a request that arrives meanwhile is lost.
 sed -i '/^\[global\]/a \
+    server multi channel support = no\
     ntlm auth = disabled\
     server min protocol = NT1\
     server signing = mandatory' /etc/samba/smb.conf
