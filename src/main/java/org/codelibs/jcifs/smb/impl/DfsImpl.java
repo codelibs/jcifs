@@ -587,11 +587,19 @@ public class DfsImpl implements DfsResolver {
             log.trace("Have DC referral " + dr);
         }
 
-        if (dr != null && domain.equals(dr.getServer()) && root.equals(dr.getShare())) {
+        if (dr != null && domain.equalsIgnoreCase(dr.getServer()) && root.equalsIgnoreCase(dr.getShare())) {
             // If we do cache these we never get to the properly cached
             // standalone referral we might have.
             log.warn("Dropping self-referential referral " + dr);
             dr = null;
+        }
+        if (dr != null) {
+            // what it consumed is the namespace root, none of which is part of a path on the share that it names
+            DfsReferralDataInternal next = dr;
+            do {
+                next.stripPathConsumed(next.getPathConsumed());
+                next = next.next();
+            } while (next != dr);
         }
         return dr;
     }
@@ -694,7 +702,10 @@ public class DfsImpl implements DfsResolver {
                     }
                     links.map.put(link, dr);
                 } else {
+                    // no link covers the path, so it is in the root target itself, which need not be the server that
+                    // the domain name leads to
                     log.debug("No referral found for " + link);
+                    return rootDr;
                 }
             }
         } else if (log.isTraceEnabled()) {
